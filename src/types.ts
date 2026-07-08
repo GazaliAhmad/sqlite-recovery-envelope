@@ -1,0 +1,134 @@
+export type EnvelopeHealthState = "online" | "degraded" | "offline";
+
+export type EnvelopeRoutingMode =
+  | "normal"
+  | "degraded_bypass"
+  | "buffer_only"
+  | "gated_replay"
+  | "protective_stop";
+
+export type EnvelopeIngressAction = "accept" | "buffer_only" | "pause";
+
+export type EnvelopeDeliveryMode =
+  | "direct"
+  | "degraded"
+  | "buffered"
+  | "replay"
+  | "paused";
+
+export type EnvelopeReplaySessionState =
+  | "idle"
+  | "queued"
+  | "waiting_confirmation"
+  | "active"
+  | "retry_wait"
+  | "completed"
+  | "failed";
+
+export type ReplayOrchestrationOwner = "manual" | "adapter";
+
+export interface IngressEvent<TPayload = unknown> {
+  id: string;
+  timestamp: bigint;
+  payload: TPayload;
+}
+
+export interface EnvelopeServiceHealthConfig {
+  degradedAfterMs: number;
+  offlineAfterMs: number;
+}
+
+export interface EnvelopeReservoirConfig {
+  databasePath: string;
+  rollingBufferWindowMs?: number | string;
+  fullOutageMaxWindowMs?: number | string;
+  pruneIntervalMs?: number | string;
+  pruneBatchSize?: number;
+}
+
+export interface EnvelopeReplayConfig {
+  healthConfirmationHeartbeats?: number;
+  pauseLiveFlowDuringReplay?: boolean;
+  retryBackoffMs?: number | string;
+}
+
+export interface EnvelopeConfig {
+  monitoredServices: string[];
+  reservoir: EnvelopeReservoirConfig;
+  replay?: EnvelopeReplayConfig;
+  health?: Record<string, Partial<EnvelopeServiceHealthConfig>>;
+}
+
+export interface EnvelopeIngressDecision {
+  action: EnvelopeIngressAction;
+  routingMode: EnvelopeRoutingMode;
+  deliveryMode: EnvelopeDeliveryMode;
+  reason: string;
+  shouldBuffer: boolean;
+  shouldDeliverNow: boolean;
+  httpStatus: 202 | 503;
+}
+
+export interface EnvelopeServiceSnapshot {
+  service: string;
+  state: EnvelopeHealthState;
+  lastHeartbeatAt: bigint | null;
+  consecutiveHealthyHeartbeats: number;
+}
+
+export interface ReservoirStats {
+  totalRows: number;
+  totalPendingRows: number;
+  totalDeliveredRows: number;
+  totalReplayingRows: number;
+  totalDeadLetterRows: number;
+  oldestPendingTimestamp: bigint | null;
+}
+
+export interface ReplaySessionSnapshot {
+  state: EnvelopeReplaySessionState;
+  lastError: string | null;
+  retryAt: bigint | null;
+  activeRowIds: number[];
+}
+
+export interface EnvelopeSnapshot {
+  routingMode: EnvelopeRoutingMode;
+  ingressDecision: EnvelopeIngressDecision;
+  services: EnvelopeServiceSnapshot[];
+  replay: ReplaySessionSnapshot;
+  reservoir: ReservoirStats;
+}
+
+export interface InspectedEnvelopeSnapshot {
+  operationalState: EnvelopeRoutingMode;
+  acceptsIngress: boolean;
+  liveFlowGated: boolean;
+  backlogPending: number;
+  replayState: EnvelopeReplaySessionState;
+  operatorAttention: boolean;
+  summary: string;
+}
+
+export interface DeliveryContext {
+  rowId: number;
+  decision: EnvelopeIngressDecision;
+  source: "live" | "replay";
+}
+
+export interface DeliveryAdapterOptions<TPayload = unknown> {
+  deliver(
+    event: IngressEvent<TPayload>,
+    context: DeliveryContext,
+  ): Promise<void>;
+  onBuffered?(
+    event: IngressEvent<TPayload>,
+    decision: EnvelopeIngressDecision,
+    rowId: number,
+  ): Promise<void>;
+}
+
+export interface ReplayEntry<TPayload = unknown> {
+  rowId: number;
+  event: IngressEvent<TPayload>;
+}

@@ -1,0 +1,86 @@
+{
+  "name": "sqlite-recovery-envelope",
+  "version": "0.1.1",
+  "description": "Health-aware in-process recovery envelope with native node:sqlite buffering for fragile downstream systems.",
+  "author": "Gazali Ahmad",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./.build/index.js",
+  "module": "./.build/index.js",
+  "types": "./.build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./.build/index.d.ts",
+      "import": "./.build/index.js"
+    },
+    "./adapter": {
+      "types": "./.build/adapter.d.ts",
+      "import": "./.build/adapter.js"
+    },
+    "./config": {
+      "types": "./.build/config.d.ts",
+      "import": "./.build/config.js"
+    },
+    "./health": {
+      "types": "./.build/health.d.ts",
+      "import": "./.build/health.js"
+    },
+    "./inspect": {
+      "types": "./.build/inspect.d.ts",
+      "import": "./.build/inspect.js"
+    },
+    "./replay": {
+      "types": "./.build/replay.d.ts",
+      "import": "./.build/replay.js"
+    },
+    "./routing": {
+      "types": "./.build/routing.d.ts",
+      "import": "./.build/routing.js"
+    },
+    "./runtime": {
+      "types": "./.build/runtime.d.ts",
+      "import": "./.build/runtime.js"
+    },
+    "./storage": {
+      "types": "./.build/storage.d.ts",
+      "import": "./.build/storage.js"
+    },
+    "./types": {
+      "types": "./.build/types.d.ts",
+      "import": "./.build/types.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    ".build/",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test:phase1:config": "npm run build && node scripts/phase1-config-contract.mjs",
+    "test:phase1:reservoir": "npm run build && node scripts/phase1-reservoir-contract.mjs",
+    "test:phase1": "npm run test:phase1:config && npm run test:phase1:reservoir"
+  },
+  "keywords": [
+    "sqlite",
+    "node-sqlite",
+    "buffering",
+    "recovery",
+    "replay",
+    "resilience",
+    "monitor",
+    "outage-recovery",
+    "distributed-systems"
+  ],
+  "devDependencies": {
+    "@types/node": "^25.0.0",
+    "typescript": "^5.9.2"
+  }
+}

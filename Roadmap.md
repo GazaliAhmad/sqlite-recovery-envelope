@@ -1,27 +1,38 @@
 # Roadmap: `sqlite-recovery-envelope`
 
-This document outlines the strategic milestones and execution phases for developing `sqlite-recovery-envelope` as a high-performance, zero-dependency, in-process active architectural shield.
+This document outlines the strategic milestones and execution phases for developing `sqlite-recovery-envelope` as a generic, zero-dependency, in-process monitor core and recovery envelope.
+
+Current baseline:
+
+* [x] Initial TypeScript package scaffold exists under `src/`
+* [x] Native SQLite bootstrap is anchored on `node:sqlite`
+* [x] Package engine requirement is Node.js `>= 22.13.0`
+* [x] Phase 1 foundation work is complete for storage, config/bootstrap, and baseline validation
+* [ ] Later runtime semantics, replay hardening, and operator polish are not phase-complete yet
 
 ---
 
 ## Phase 1: Core Storage & Reservoir Primitives (Target: v0.1.0)
 
-Establish the underlying embedded persistence foundation using native Node.js storage, completely independent of external broker infrastructure.
+Establish the embedded persistence foundation using native Node.js storage, independent of any specific broker or pipeline stack.
 
-* [ ] **Native SQLite Engine Integration:** Build the baseline database connector using `node:sqlite`, enforcing WAL (Write-Ahead Logging) mode for optimal concurrent reads/writes.
-* [ ] **Schema Bootstrapping:** Define index-optimized database structures for incoming telemetry payloads, service heartbeats, and replay tracking rows.
-* [ ] **High-Throughput Batch Pruning:** Implement the index-optimized retention routine using a configurable `pruneBatchSize` to safely transition expired or unacknowledged rows into a `dead_letter` state without blocking local host disk I/O.
-* [ ] **Monotonic Timing Baseline:** Ensure all internal log sequences and payload ingest wrappers utilize monotonic-backed wall-clock timing to prevent backward time shifts on host systems.
+* [x] **Native SQLite Engine Integration:** Baseline connector scaffold now uses `node:sqlite` with WAL mode and a host-local database path.
+* [x] **Schema Bootstrapping:** Initial indexed ingress reservoir schema is scaffolded for event persistence and replay-state tracking.
+* [x] **High-Throughput Batch Pruning:** First bounded prune path exists through configurable `pruneBatchSize`; production-grade tuning and validation remain.
+* [x] **Monotonic Timing Baseline:** Default runtime clock scaffold is monotonic-backed to avoid backward time shifts during process lifetime.
+* [x] **Phase 1 Hardening:** Schema semantics, startup validation, config/bootstrap flow, and retention behavior now meet the current Phase 1 foundation bar.
 
 ---
 
 ## Phase 2: Dynamic State Machine & Ingress Routing (Target: v0.2.0)
 
-Develop the core logical state machine to dynamically pivot routing postures at the ingress boundary based on downstream component telemetry.
+Develop the core logical state machine so the envelope can pivot routing posture based on arbitrary dependency telemetry.
 
-* [ ] **Abstract Health Telemetry Trackers:** Create the heartbeat tracking system to observe real-time health data for arbitrary, user-configured service strings.
-* [ ] **Dynamic Ingress Evaluator:** Implement the live `inspectIngress()` interface to instantly calculate whether incoming payloads should pass through, buffer to disk, or face immediate admission rejection.
-* [ ] **Posture Transition Logic:** Code the automated boundary state machine handling transitions across five universal postures:
+Phase 2 has only placeholder scaffolding today. It should not be treated as complete implementation work yet.
+
+* [ ] **Abstract Health Telemetry Trackers:** Replace the current placeholder health surface with a production-grade tracker for arbitrary, user-configured dependency names.
+* [ ] **Dynamic Ingress Evaluator:** Turn the current `inspectIngress()` scaffold into a stable state-machine decision engine.
+* [ ] **Posture Transition Logic:** Implement and validate the automated boundary state machine across five universal postures:
 * `normal` (Healthy pass-through)
 * `degraded_bypass` (Throttled/alternate pathing)
 * `buffer_only` (Downstream down; local containment)
@@ -34,28 +45,35 @@ Develop the core logical state machine to dynamically pivot routing postures at 
 
 ## Phase 3: Gated Replay & Fault Isolation (Target: v0.3.0)
 
-Build the automated recovery engine designed to pump local backlog safely without destabilizing newly recovered downstream endpoints.
+Build the automated recovery engine designed to pump local backlog safely without destabilizing newly recovered downstream dependencies.
 
-* [ ] **Live-Flow Recovery Clamping:** Implement a strict boundary gate that locks live streaming pass-through during active replay cycles, ensuring chronological causal ordering remains preserved during a recovery pump.
+Phase 3 is still future work. Current replay code is only enough to support Phase 1 scaffolding and should not be treated as operationally complete.
+
+* [ ] **Live-Flow Recovery Clamping:** Implement a strict boundary gate that locks live streaming pass-through during active replay cycles, ensuring chronological safety during a recovery pump.
 * [ ] **Policy-Driven Pre-Replay Gates:** Enforce a heartbeat confirmation door that holds the recovery replay until a target service sustains a configurable number of continuous healthy signals.
-* [ ] **Stale-Claim Garbage Collection:** Build a background sweep routine that auto-reclaims records stuck in a phantom `replaying` state if an active processing worker thread crashes or experiences mid-drain execution dropouts.
-* [ ] **Exponential Backoff Replay Loops:** Integrate localized retry backoffs directly into the replay pump to gracefully handle shaky, oscillating downstream connections.
+* [ ] **Stale-Claim Garbage Collection:** Harden the reclaim routine for rows stuck in `replaying` after worker interruption or crash.
+* [ ] **Exponential Backoff Replay Loops:** Turn retry-backoff placeholders into a validated replay retry loop for unstable recoveries.
 
 ---
 
 ## Phase 4: High-Level Interface Adapters (Target: v0.4.0)
 
-Wrap the lower-level runtime in user-friendly, transparent proxies that plug directly into microservice ingress layers.
+Wrap the lower-level runtime in user-friendly adapters that can plug into multiple integration points.
 
-* [ ] **Universal Pipeline Delivery Interface:** Define a simplified `PipelineAdapterOptions` configuration signature, reducing complex pipeline handlers into a single abstract `deliver` promise hook.
-* [ ] **`TransportRecoveryAdapter` Core:** Author the production-ready wrapper that exposes direct `.ingest()` and `.observeHeartbeat()` APIs to shield external network boundaries seamlessly.
-* [ ] **Rigid Control-Layer Segregation:** Hard-code strict safety boundaries that instantly throw a typed `ReplayOwnershipError` if manual runtime calls try to interact with an active, adapter-governed lifecycle thread.
+Phase 4 is not started in a release-quality sense. The current adapter surface is a developer scaffold only.
+
+* [ ] **Generic Delivery Adapter Interface:** Stabilize the adapter contract so integration-specific handlers reduce to a small generic delivery and buffering surface.
+* [ ] **First High-Level Adapter:** Turn the current adapter scaffold into a production-ready wrapper with safe replay orchestration.
+* [ ] **Rigid Control-Layer Segregation:** Preserve and validate typed `ReplayOwnershipError` boundaries as the adapter lifecycle becomes real.
 
 ---
 
 ## Phase 5: Operator Visibility & Ecosystem Tooling (Target: v0.5.0)
 
-Provide operators with absolute clarity over the real-time operational state of the ingress envelope.
+Provide operators with absolute clarity over the real-time operational state of the monitor envelope.
 
-* [ ] **Derived Operator Snapshots:** Expose a unified `.getInspectedSnapshot()` endpoint returning human-scannable metrics, including active operational status, exact live-gate status reasons, and backlog progress percentages.
-* [ ] **Decoupled Subpath Exports Architecture:** Structure package entry points to leverage clean subpath target modules (e.g., `/health`, `/replay`, `/routing`), shrinking bundle overhead and safeguarding semver stability during future refactors.
+Phase 5 remains future work. The current inspection/export surfaces are scaffolds, not the finished operator story.
+
+* [ ] **Derived Operator Snapshots:** Turn the current `.getInspectedSnapshot()` scaffold into a fuller operator-facing summary with validated semantics.
+* [ ] **Decoupled Subpath Exports Architecture:** Confirm and harden the subpath export layout as part of the package's semver-safe public surface.
+* [ ] **Reference "Keep Watch" Adapter:** Publish one specialized adapter that demonstrates how a domain-specific monitor can sit on top of the generic runtime without leaking its topology back into the core package.

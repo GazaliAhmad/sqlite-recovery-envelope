@@ -1,0 +1,13 @@
+{
+  "monitoredServices": [
+    "primary-api",
+    "analytics-sink"
+  ],
+  "reservoir": {
+    "databasePath": "C:\\dev\\sqlite-recovery-envelope\\tmp\\phase1-config-contract\\storage.sqlite",
+    "rollingBufferWindowMs": "4h",
+    "fullOutageMaxWindowMs": "6h",
+    "pruneIntervalMs": "30s",
+    "pruneBatchSize": 50
+  }
+}

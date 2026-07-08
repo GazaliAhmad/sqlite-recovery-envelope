@@ -1,0 +1,277 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import type { ResolvedEnvelopeConfig } from "./config.js";
+import type {
+  EnvelopeIngressDecision,
+  IngressEvent,
+  ReplayEntry,
+  ReservoirStats,
+} from "./types.js";
+
+type ReplayState = "pending" | "replaying" | "delivered" | "dead_letter";
+
+function normalizeDatabasePath(databasePath: string): string {
+  return databasePath === ":memory:" ? databasePath : resolve(databasePath);
+}
+
+export class ReservoirStartupError extends Error {
+  readonly databasePath: string;
+  readonly resolvedPath: string;
+  readonly cause: unknown;
+
+  constructor(databasePath: string, cause: unknown) {
+    const resolvedPath = normalizeDatabasePath(databasePath);
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `Failed to start SQLite reservoir at "${resolvedPath}". ` +
+        `Ensure the path is on a writable local filesystem for this host process. ` +
+        `Recommended examples are "./.recovery-reservoir/storage.sqlite" during development ` +
+        `or a server-local path owned by the service account in production. ` +
+        `Avoid read-only mounts, synced workspace folders, and unvalidated network filesystems. ` +
+        `SQLite startup error: ${reason}`,
+    );
+    this.name = "ReservoirStartupError";
+    this.databasePath = databasePath;
+    this.resolvedPath = resolvedPath;
+    this.cause = cause;
+  }
+}
+
+function serializeEvent(event: IngressEvent): string {
+  return JSON.stringify({
+    ...event,
+    timestamp: event.timestamp.toString(),
+  });
+}
+
+function parseEvent(serialized: string): IngressEvent {
+  const parsed = JSON.parse(serialized) as {
+    id: string;
+    timestamp: string;
+    payload: unknown;
+  };
+
+  return {
+    id: parsed.id,
+    timestamp: BigInt(parsed.timestamp),
+    payload: parsed.payload,
+  };
+}
+
+export class SQLiteReservoir {
+  readonly #db: DatabaseSync;
+  readonly #config: ResolvedEnvelopeConfig;
+
+  constructor(config: ResolvedEnvelopeConfig) {
+    this.#config = config;
+    try {
+      if (config.reservoir.databasePath !== ":memory:") {
+        mkdirSync(dirname(normalizeDatabasePath(config.reservoir.databasePath)), {
+          recursive: true,
+        });
+      }
+      this.#db = new DatabaseSync(config.reservoir.databasePath);
+      this.#db.exec("PRAGMA journal_mode = WAL");
+      this.#db.exec("PRAGMA synchronous = NORMAL");
+      this.#bootstrap();
+    } catch (error) {
+      throw new ReservoirStartupError(config.reservoir.databasePath, error);
+    }
+  }
+
+  appendIngressEvent(event: IngressEvent, decision: EnvelopeIngressDecision): number {
+    const statement = this.#db.prepare(`
+      INSERT INTO ingress_events (
+        event_id,
+        event_timestamp_ms,
+        payload_json,
+        routing_mode,
+        replay_state,
+        created_at_ms,
+        updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const now = Number(event.timestamp);
+    const replayState: ReplayState = "pending";
+    const result = statement.run(
+      event.id,
+      now,
+      serializeEvent(event),
+      decision.routingMode,
+      replayState,
+      now,
+      now,
+    );
+
+    return Number(result.lastInsertRowid);
+  }
+
+  markDelivered(rowIds: readonly number[]): number {
+    const statement = this.#db.prepare(`
+      UPDATE ingress_events
+      SET replay_state = 'delivered',
+          updated_at_ms = ?
+      WHERE row_id = ?
+    `);
+
+    let updated = 0;
+    const now = Date.now();
+    for (const rowId of rowIds) {
+      const result = statement.run(now, rowId);
+      updated += Number(result.changes);
+    }
+
+    return updated;
+  }
+
+  claimReplayBatch(limit: number): ReplayEntry[] {
+    const rows = this.#db
+      .prepare(`
+        SELECT row_id, payload_json
+        FROM ingress_events
+        WHERE replay_state = 'pending'
+        ORDER BY row_id ASC
+        LIMIT ?
+      `)
+      .all(limit) as Array<{ row_id: number; payload_json: string }>;
+
+    const update = this.#db.prepare(`
+      UPDATE ingress_events
+      SET replay_state = 'replaying',
+          updated_at_ms = ?
+      WHERE row_id = ?
+    `);
+
+    const now = Date.now();
+    for (const row of rows) {
+      update.run(now, row.row_id);
+    }
+
+    return rows.map((row) => ({
+      rowId: row.row_id,
+      event: parseEvent(row.payload_json),
+    }));
+  }
+
+  releaseReplayBatch(rowIds: readonly number[]): number {
+    const statement = this.#db.prepare(`
+      UPDATE ingress_events
+      SET replay_state = 'pending',
+          updated_at_ms = ?
+      WHERE row_id = ?
+    `);
+
+    let updated = 0;
+    const now = Date.now();
+    for (const rowId of rowIds) {
+      updated += Number(statement.run(now, rowId).changes);
+    }
+    return updated;
+  }
+
+  reclaimStaleReplayRows(retryBackoffMs: number): number {
+    const cutoff = Date.now() - retryBackoffMs;
+    const result = this.#db
+      .prepare(`
+        UPDATE ingress_events
+        SET replay_state = 'pending',
+            updated_at_ms = ?
+        WHERE replay_state = 'replaying'
+          AND updated_at_ms <= ?
+      `)
+      .run(Date.now(), cutoff);
+
+    return Number(result.changes);
+  }
+
+  pruneExpired(nowMs: number, fullOutageActive: boolean): number {
+    const cutoff = nowMs -
+      (fullOutageActive
+        ? this.#config.reservoir.fullOutageMaxWindowMs
+        : this.#config.reservoir.rollingBufferWindowMs);
+
+    const rows = this.#db
+      .prepare(`
+        SELECT row_id
+        FROM ingress_events
+        WHERE replay_state IN ('pending', 'replaying')
+          AND event_timestamp_ms <= ?
+        ORDER BY row_id ASC
+        LIMIT ?
+      `)
+      .all(cutoff, this.#config.reservoir.pruneBatchSize) as Array<{ row_id: number }>;
+
+    const update = this.#db.prepare(`
+      UPDATE ingress_events
+      SET replay_state = 'dead_letter',
+          updated_at_ms = ?
+      WHERE row_id = ?
+    `);
+
+    for (const row of rows) {
+      update.run(nowMs, row.row_id);
+    }
+
+    return rows.length;
+  }
+
+  getStats(): ReservoirStats {
+    const summary = this.#db
+      .prepare(`
+        SELECT
+          COUNT(*) AS total_rows,
+          SUM(CASE WHEN replay_state = 'pending' THEN 1 ELSE 0 END) AS pending_rows,
+          SUM(CASE WHEN replay_state = 'delivered' THEN 1 ELSE 0 END) AS delivered_rows,
+          SUM(CASE WHEN replay_state = 'replaying' THEN 1 ELSE 0 END) AS replaying_rows,
+          SUM(CASE WHEN replay_state = 'dead_letter' THEN 1 ELSE 0 END) AS dead_letter_rows,
+          MIN(CASE WHEN replay_state = 'pending' THEN event_timestamp_ms END) AS oldest_pending
+        FROM ingress_events
+      `)
+      .get() as {
+        total_rows: number;
+        pending_rows: number | null;
+        delivered_rows: number | null;
+        replaying_rows: number | null;
+        dead_letter_rows: number | null;
+        oldest_pending: number | null;
+      };
+
+    return {
+      totalRows: summary.total_rows,
+      totalPendingRows: summary.pending_rows ?? 0,
+      totalDeliveredRows: summary.delivered_rows ?? 0,
+      totalReplayingRows: summary.replaying_rows ?? 0,
+      totalDeadLetterRows: summary.dead_letter_rows ?? 0,
+      oldestPendingTimestamp:
+        summary.oldest_pending === null ? null : BigInt(summary.oldest_pending),
+    };
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  #bootstrap(): void {
+    this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS ingress_events (
+        row_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL,
+        event_timestamp_ms INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        routing_mode TEXT NOT NULL,
+        replay_state TEXT NOT NULL CHECK (replay_state IN ('pending', 'replaying', 'delivered', 'dead_letter')),
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ingress_events_replay_state_row
+      ON ingress_events (replay_state, row_id);
+
+      CREATE INDEX IF NOT EXISTS idx_ingress_events_timestamp
+      ON ingress_events (event_timestamp_ms);
+    `);
+  }
+}
