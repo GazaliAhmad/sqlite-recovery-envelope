@@ -184,6 +184,28 @@ export class SQLiteReservoir {
     return updated;
   }
 
+  getRowIdsByReplayState(
+    rowIds: readonly number[],
+    replayState: ReplayState,
+  ): number[] {
+    if (rowIds.length === 0) {
+      return [];
+    }
+
+    const placeholders = rowIds.map(() => "?").join(", ");
+    const rows = this.#db
+      .prepare(`
+        SELECT row_id
+        FROM ingress_events
+        WHERE replay_state = ?
+          AND row_id IN (${placeholders})
+        ORDER BY row_id ASC
+      `)
+      .all(replayState, ...rowIds) as Array<{ row_id: number }>;
+
+    return rows.map((row) => row.row_id);
+  }
+
   reclaimStaleReplayRows(retryBackoffMs: number): number {
     const now = Number(this.#now());
     const cutoff = now - retryBackoffMs;

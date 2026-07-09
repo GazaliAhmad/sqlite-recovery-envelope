@@ -83,6 +83,19 @@ export class ReplayController {
     return this.getSnapshot();
   }
 
+  updateActiveRows(
+    owner: ReplayOrchestrationOwner,
+    rowIds: number[],
+  ): ReplaySessionSnapshot {
+    this.assertOwnership(owner);
+    this.#state = {
+      ...this.#state,
+      state: "active",
+      activeRowIds: [...rowIds],
+    };
+    return this.getSnapshot();
+  }
+
   complete(): ReplaySessionSnapshot {
     this.#state = {
       state: "completed",

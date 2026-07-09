@@ -28,18 +28,18 @@ Establish the embedded persistence foundation using native Node.js storage, inde
 
 Develop the core logical state machine so the envelope can pivot routing posture based on arbitrary dependency telemetry.
 
-Phase 2 is underway. The health/routing layer now has meaningful implementation progress, but it is not yet complete.
+Phase 2 is in final close-out. The health/routing layer, replay readiness gates, reclaim semantics, and deterministic validation coverage are now largely in place, with only final completion bookkeeping remaining before Phase 3.
 
-* [~] **Abstract Health Telemetry Trackers:** Heartbeat-driven health transitions and explicit manual service-state overrides now exist for arbitrary dependency names; richer production semantics are still ahead.
-* [~] **Dynamic Ingress Evaluator:** `inspectIngress()` now returns richer routing assessments and reason codes, including threshold-driven protective-stop posture, but the state-machine is not finished yet.
-* [~] **Posture Transition Logic:** The core transition path is now validated across all five universal postures, with additional hardening still required around precedence and broader replay semantics:
+* [x] **Abstract Health Telemetry Trackers:** Heartbeat-driven health transitions and explicit manual service-state overrides now exist for arbitrary dependency names, with healthy-heartbeat confirmation tracking now part of the core runtime behavior.
+* [x] **Dynamic Ingress Evaluator:** `inspectIngress()` now returns richer routing assessments and reason codes, including threshold-driven protective-stop posture and replay-gating semantics.
+* [x] **Posture Transition Logic:** The core transition path is now validated across all five universal postures:
 * `normal` (Healthy pass-through)
 * `degraded_bypass` (Throttled/alternate pathing)
 * `buffer_only` (Downstream down; local containment)
 * `gated_replay` (Downstream recovered; executing controlled backlog drain)
 * `protective_stop` (Storage constraints breached; shedding boundary load)
 
-* [~] **Replay Readiness Gates:** Replay now waits for configured healthy-heartbeat confirmation before draining backlog, but retry loops and richer recovery orchestration still belong to later work.
+* [x] **Replay Readiness Gates:** Replay now waits for configured healthy-heartbeat confirmation before draining backlog, supports retry backoff and stale-claim recovery, and is covered by deterministic replay, wall-clock, and ten-minute smoke contracts.
 
 
 

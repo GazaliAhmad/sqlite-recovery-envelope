@@ -25,7 +25,7 @@ Unlike heavy brokers that require external infrastructure, or in-memory retry lo
 
 ## Current Status
 
-The repository is currently at **v0.2.4**, with **Phase 1 complete** and the first major **Phase 2** runtime layer in place.
+The repository is currently at **v0.2.9**, with **Phase 1 complete** and the Phase 2 runtime layer nearing close-out.
 
 That means the package now has a real Node.js `>= 22.13.0` TypeScript scaffold, a native `node:sqlite` storage baseline, config/bootstrap helpers, startup validation, Phase 1 contract checks, and meaningful Phase 2 routing/health/replay-gating work. Replay, adapter lifecycle, and operator semantics are still under active development rather than release-complete.
 
@@ -36,6 +36,16 @@ npm run check
 npm run test:phase1
 npm run test:phase2
 ```
+
+Fastest operational smoke check:
+
+```bash
+npm run test:phase2:smoke10m
+```
+
+That smoke contract simulates ten minutes of runtime behavior in a few seconds and walks through healthy ingress, outage buffering, replay confirmation, retry backoff, and clean recovery drain.
+
+Run `npm run test:phase1` and `npm run test:phase2` sequentially, not in parallel. Both suites rebuild into the shared `./.build` output directory, so parallel execution can produce transient build/output contention.
 
 ## Core Features
 
@@ -210,6 +220,11 @@ Current Phase 2 progress:
 * replay failures now enter `retry_wait`, keep live flow gated during backoff, and still require fresh health confirmation before retry draining resumes
 * replay-gated ingress now exposes distinct reason codes for waiting confirmation versus retry backoff instead of flattening every gated replay condition into one generic reason
 * replay queuing is now a no-op when no backlog exists, avoiding misleading replay-gate state without pending work
+* replay reset now releases actively claimed rows back to pending storage instead of only clearing controller state
+* replay batch release now keeps active row tracking and replay readiness aligned when only part of an active claim is released or when the full active batch is handed back to pending storage
+* stale replay claims reclaimed during housekeeping now resynchronize the in-memory replay session instead of leaving controller state stranded after interruption-style recovery
+* a deterministic 10-minute operational smoke contract now exercises the main Phase 2 lifecycle end to end without requiring a real-time wait
+* deterministic wall-clock contracts now validate `4h`, `6h`, and replay-backoff boundary behavior through injected `now()` control rather than real waiting
 
 ## Retention & Storage Realities
 
@@ -257,6 +272,9 @@ Current replay-start behavior:
 * the adapter now queues replay before attempting a pump so the same gate semantics apply at both runtime and adapter level
 * stale health periods and manual overrides reset healthy-heartbeat confirmation so recovery replay requires fresh observed heartbeats
 * failed replay now enters `retry_wait`, releases the claimed batch back to pending, and blocks replay claims until backoff has elapsed and health has been reconfirmed
+* releasing part of an active replay batch now shrinks `activeRowIds` in place, while releasing the full active claim re-queues backlog and re-applies replay readiness gates before draining can resume
+* stale `replaying` rows reclaimed by housekeeping now move the runtime back into a coherent queued or confirmation-gated replay posture, and fully expired interrupted claims are cleared back to `idle`
+* `npm run test:phase2:smoke10m` now provides a short deterministic end-to-end confidence pass over the main replay lifecycle
 
 A complete generic configuration shape looks like this:
 

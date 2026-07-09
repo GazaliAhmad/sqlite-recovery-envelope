@@ -169,6 +169,186 @@ try {
   assert.equal(delivered.length, 1);
   assert.equal(delivered[0].context.source, "replay");
 
+  const resetRuntime = createEnvelopeRuntime(
+    {
+      monitoredServices: ["primary-api"],
+      reservoir: {
+        databasePath: join(tempRoot, "reset.sqlite"),
+      },
+      replay: {
+        healthConfirmationHeartbeats: 1,
+        pauseLiveFlowDuringReplay: true,
+      },
+      health: {
+        "primary-api": {
+          degradedAfterMs: 10,
+          offlineAfterMs: 20,
+        },
+      },
+    },
+    () => now,
+  );
+
+  resetRuntime.inspectIngress({
+    id: "evt-reset-1",
+    timestamp: now,
+    payload: { example: "reset" },
+  });
+  resetRuntime.observeHeartbeat("primary-api", now);
+  const resetBatch = resetRuntime.claimReplayBatch(10);
+  assert.equal(resetBatch.length, 1);
+  assert.equal(resetRuntime.getSnapshot().replay.state, "active");
+  assert.equal(resetRuntime.getSnapshot().reservoir.totalReplayingRows, 1);
+  resetRuntime.resetReplay();
+  assert.equal(resetRuntime.getSnapshot().replay.state, "idle");
+  assert.equal(resetRuntime.getSnapshot().replay.activeRowIds.length, 0);
+  assert.equal(resetRuntime.getSnapshot().reservoir.totalPendingRows, 1);
+  assert.equal(resetRuntime.getSnapshot().reservoir.totalReplayingRows, 0);
+  resetRuntime.close();
+
+  const releaseRuntime = createEnvelopeRuntime(
+    {
+      monitoredServices: ["primary-api"],
+      reservoir: {
+        databasePath: join(tempRoot, "release.sqlite"),
+      },
+      replay: {
+        healthConfirmationHeartbeats: 2,
+        pauseLiveFlowDuringReplay: true,
+      },
+      health: {
+        "primary-api": {
+          degradedAfterMs: 10,
+          offlineAfterMs: 20,
+        },
+      },
+    },
+    () => now,
+  );
+
+  releaseRuntime.inspectIngress({
+    id: "evt-release-1",
+    timestamp: now,
+    payload: { example: "release-1" },
+  });
+  releaseRuntime.inspectIngress({
+    id: "evt-release-2",
+    timestamp: now,
+    payload: { example: "release-2" },
+  });
+  releaseRuntime.observeHeartbeat("primary-api", now);
+  releaseRuntime.observeHeartbeat("primary-api", now);
+  releaseRuntime.queueReplay();
+  const releaseBatch = releaseRuntime.claimReplayBatch(10);
+  assert.equal(releaseBatch.length, 2);
+  assert.equal(releaseRuntime.getSnapshot().replay.state, "active");
+  assert.deepEqual(
+    releaseRuntime.getSnapshot().replay.activeRowIds,
+    releaseBatch.map((entry) => entry.rowId),
+  );
+
+  assert.equal(releaseRuntime.releaseReplayBatch([releaseBatch[0].rowId]), 1);
+  assert.equal(releaseRuntime.getSnapshot().replay.state, "active");
+  assert.deepEqual(releaseRuntime.getSnapshot().replay.activeRowIds, [releaseBatch[1].rowId]);
+  assert.equal(releaseRuntime.getSnapshot().reservoir.totalPendingRows, 1);
+  assert.equal(releaseRuntime.getSnapshot().reservoir.totalReplayingRows, 1);
+
+  releaseRuntime.overrideServiceState("primary-api", "offline", "force re-confirmation", now);
+  assert.equal(releaseRuntime.releaseReplayBatch([releaseBatch[1].rowId]), 1);
+  assert.equal(releaseRuntime.getSnapshot().replay.state, "waiting_confirmation");
+  assert.deepEqual(releaseRuntime.getSnapshot().replay.activeRowIds, []);
+  assert.equal(releaseRuntime.getSnapshot().reservoir.totalPendingRows, 2);
+  assert.equal(releaseRuntime.getSnapshot().reservoir.totalReplayingRows, 0);
+  assert.equal(releaseRuntime.getRoutingAssessment().reasonCode, "replay_waiting_confirmation");
+  assert.deepEqual(releaseRuntime.claimReplayBatch(10), []);
+  releaseRuntime.clearServiceStateOverride("primary-api", now);
+  releaseRuntime.observeHeartbeat("primary-api", now);
+  assert.deepEqual(releaseRuntime.claimReplayBatch(10), []);
+  releaseRuntime.observeHeartbeat("primary-api", now);
+  const requeuedBatch = releaseRuntime.claimReplayBatch(10);
+  assert.equal(requeuedBatch.length, 2);
+  releaseRuntime.acknowledgeReplayBatch(requeuedBatch.map((entry) => entry.rowId));
+  assert.equal(releaseRuntime.getSnapshot().replay.state, "idle");
+  releaseRuntime.close();
+
+  const reclaimRuntime = createEnvelopeRuntime(
+    {
+      monitoredServices: ["primary-api"],
+      reservoir: {
+        databasePath: join(tempRoot, "reclaim.sqlite"),
+        rollingBufferWindowMs: 100,
+        fullOutageMaxWindowMs: 200,
+      },
+      replay: {
+        healthConfirmationHeartbeats: 2,
+        pauseLiveFlowDuringReplay: true,
+        retryBackoffMs: 10,
+      },
+      health: {
+        "primary-api": {
+          degradedAfterMs: 10,
+          offlineAfterMs: 20,
+        },
+      },
+    },
+    () => now,
+  );
+
+  reclaimRuntime.inspectIngress({
+    id: "evt-reclaim-1",
+    timestamp: now,
+    payload: { example: "reclaim-1" },
+  });
+  reclaimRuntime.inspectIngress({
+    id: "evt-reclaim-2",
+    timestamp: now,
+    payload: { example: "reclaim-2" },
+  });
+  reclaimRuntime.observeHeartbeat("primary-api", now);
+  reclaimRuntime.observeHeartbeat("primary-api", now);
+  reclaimRuntime.queueReplay();
+  const staleBatch = reclaimRuntime.claimReplayBatch(10);
+  assert.equal(staleBatch.length, 2);
+  assert.equal(reclaimRuntime.getSnapshot().replay.state, "active");
+
+  reclaimRuntime.overrideServiceState("primary-api", "offline", "simulate crash window", now);
+  now += 15n;
+  assert.equal(reclaimRuntime.pruneReservoir(), 0);
+  assert.equal(reclaimRuntime.getSnapshot().replay.state, "waiting_confirmation");
+  assert.deepEqual(reclaimRuntime.getSnapshot().replay.activeRowIds, []);
+  assert.equal(reclaimRuntime.getSnapshot().reservoir.totalPendingRows, 2);
+  assert.equal(reclaimRuntime.getSnapshot().reservoir.totalReplayingRows, 0);
+  assert.equal(reclaimRuntime.getRoutingAssessment().reasonCode, "replay_waiting_confirmation");
+  assert.deepEqual(reclaimRuntime.claimReplayBatch(10), []);
+
+  reclaimRuntime.clearServiceStateOverride("primary-api", now);
+  reclaimRuntime.observeHeartbeat("primary-api", now);
+  assert.deepEqual(reclaimRuntime.claimReplayBatch(10), []);
+  reclaimRuntime.observeHeartbeat("primary-api", now);
+  const reclaimedBatch = reclaimRuntime.claimReplayBatch(10);
+  assert.equal(reclaimedBatch.length, 2);
+  reclaimRuntime.acknowledgeReplayBatch(reclaimedBatch.map((entry) => entry.rowId));
+  assert.equal(reclaimRuntime.getSnapshot().replay.state, "idle");
+
+  reclaimRuntime.inspectIngress({
+    id: "evt-reclaim-expire",
+    timestamp: now,
+    payload: { example: "reclaim-expire" },
+  });
+  reclaimRuntime.observeHeartbeat("primary-api", now);
+  reclaimRuntime.observeHeartbeat("primary-api", now);
+  reclaimRuntime.queueReplay();
+  const expiringBatch = reclaimRuntime.claimReplayBatch(10);
+  assert.equal(expiringBatch.length, 1);
+  now += 250n;
+  assert.equal(reclaimRuntime.pruneReservoir(), 1);
+  assert.equal(reclaimRuntime.getSnapshot().replay.state, "idle");
+  assert.deepEqual(reclaimRuntime.getSnapshot().replay.activeRowIds, []);
+  assert.equal(reclaimRuntime.getSnapshot().reservoir.totalPendingRows, 0);
+  assert.equal(reclaimRuntime.getSnapshot().reservoir.totalReplayingRows, 0);
+  assert.equal(reclaimRuntime.getSnapshot().reservoir.totalDeadLetterRows, 1);
+  reclaimRuntime.close();
+
   runtime.close();
   runtime = undefined;
   adapter.close();

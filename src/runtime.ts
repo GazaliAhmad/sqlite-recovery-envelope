@@ -103,6 +103,10 @@ export class EnvelopeRuntime {
 
   resetReplay(owner: ReplayOrchestrationOwner = "manual") {
     this.#replay.assertOwnership(owner);
+    const activeRowIds = this.#replay.getActiveRowIds();
+    if (activeRowIds.length > 0) {
+      this.#reservoir.releaseReplayBatch(activeRowIds);
+    }
     return this.#replay.reset();
   }
 
@@ -156,14 +160,25 @@ export class EnvelopeRuntime {
   }
 
   releaseReplayBatch(rowIds: readonly number[]): number {
-    return this.#reservoir.releaseReplayBatch(rowIds);
+    const updated = this.#reservoir.releaseReplayBatch(rowIds);
+    if (updated > 0) {
+      this.#reconcileReplayStateAfterStorageMutation();
+    }
+    return updated;
   }
 
   pruneReservoir(): number {
-    this.#reservoir.reclaimStaleReplayRows(this.#config.replay.retryBackoffMs);
+    const reclaimed = this.#reservoir.reclaimStaleReplayRows(this.#config.replay.retryBackoffMs);
+    if (reclaimed > 0) {
+      this.#reconcileReplayStateAfterStorageMutation();
+    }
     const services = this.#health.getSnapshot();
     const fullOutageActive = services.every((service) => service.state === "offline");
-    return this.#reservoir.pruneExpired(Number(this.#now()), fullOutageActive);
+    const pruned = this.#reservoir.pruneExpired(Number(this.#now()), fullOutageActive);
+    if (pruned > 0) {
+      this.#reconcileReplayStateAfterStorageMutation();
+    }
+    return pruned;
   }
 
   getSnapshot(): EnvelopeSnapshot {
@@ -222,6 +237,59 @@ export class EnvelopeRuntime {
     }
 
     this.#replay.waitForConfirmation(effectiveOwner);
+  }
+
+  #reconcileReplayStateAfterStorageMutation(): void {
+    const replayState = this.#replay.getState();
+    if (replayState === "active") {
+      this.#reconcileActiveReplayState();
+      return;
+    }
+
+    if (
+      replayState !== "queued" &&
+      replayState !== "waiting_confirmation" &&
+      replayState !== "retry_wait"
+    ) {
+      return;
+    }
+
+    const stats = this.#reservoir.getStats();
+    if (stats.totalPendingRows === 0 && stats.totalReplayingRows === 0) {
+      this.#replay.reset();
+      return;
+    }
+
+    const owner = this.#replay.getOwner() ?? "manual";
+    this.#syncReplayReadiness(owner);
+  }
+
+  #reconcileActiveReplayState(): void {
+    const activeRowIds = this.#replay.getActiveRowIds();
+    if (activeRowIds.length === 0) {
+      this.#replay.reset();
+      return;
+    }
+
+    const replayingRowIds = this.#reservoir.getRowIdsByReplayState(activeRowIds, "replaying");
+    if (replayingRowIds.length === activeRowIds.length) {
+      return;
+    }
+
+    const owner = this.#replay.getOwner() ?? "manual";
+    if (replayingRowIds.length > 0) {
+      this.#replay.updateActiveRows(owner, replayingRowIds);
+      return;
+    }
+
+    const stats = this.#reservoir.getStats();
+    if (stats.totalPendingRows === 0 && stats.totalReplayingRows === 0) {
+      this.#replay.reset();
+      return;
+    }
+
+    this.#replay.markQueued(owner);
+    this.#syncReplayReadiness(owner);
   }
 }
 

@@ -1,3 +1,32 @@
+## v0.2.9
+
+- added a deterministic Phase 2 `10-minute` smoke contract that walks one runtime through healthy ingress, outage buffering, replay confirmation gating, retry backoff, and final backlog drain without relying on real elapsed time
+- added `npm run test:phase2:smoke10m` and folded it into the sequential Phase 2 validation suite as the fastest end-to-end confidence check for the current runtime
+- aligned the README test story around the new simulated operational smoke path so Phase 2 now has a compact final verification loop before Phase 3 work begins
+
+## v0.2.8
+
+- hardened stale-claim recovery so `pruneReservoir()` now reconciles active replay controller state after reclaiming interrupted `replaying` rows back to pending storage
+- made replay-controller state self-heal when reclaimed or pruned rows no longer match the active in-memory claim, including reset-to-idle when an interrupted claim fully ages out to dead-letter
+- extended the Phase 2 replay contract to validate interruption-style stale-claim recovery, confirmation-gated re-entry after reclaim, and controller cleanup after reclaimed rows expire
+
+## v0.2.7
+
+- made `runtime.releaseReplayBatch()` reconcile in-memory replay state with released SQLite rows so partial releases keep the remaining claim active instead of leaving stale `activeRowIds`
+- made full active-batch release re-queue replay cleanly and immediately re-evaluate readiness so replay returns to `queued` or `waiting_confirmation` instead of staying in a mismatched active state
+- extended the Phase 2 replay contract to validate partial release shrinkage, full release re-queueing, and confirmation-gated replay restart after a released batch
+
+## v0.2.6
+
+- added a dedicated deterministic wall-clock contract covering the `rollingBufferWindowMs`, `fullOutageMaxWindowMs`, and `retryBackoffMs` boundaries without relying on real elapsed time
+- extended the Phase 2 validation suite so time-based routing, pruning, and replay-backoff behavior are asserted directly through injected `now()` control
+
+## v0.2.5
+
+- made `runtime.resetReplay()` release actively claimed replay rows back to pending storage so reset is a true operational reset instead of only clearing the in-memory replay snapshot
+- extended the Phase 2 replay contract to validate active replay reset behavior directly
+- documented that Phase 1 and Phase 2 validation suites should be run sequentially because they share the same `./.build` output directory
+
 ## v0.2.4
 
 - made `queueReplay()` a no-op when no backlog exists so the Phase 2 state machine no longer creates misleading replay-gate states without pending work
