@@ -52,6 +52,26 @@ export class ReplayController {
     return this.getSnapshot();
   }
 
+  waitForConfirmation(owner: ReplayOrchestrationOwner): ReplaySessionSnapshot {
+    this.assertOwnership(owner);
+    this.#state = {
+      ...this.#state,
+      state: "waiting_confirmation",
+      activeRowIds: [],
+    };
+    return this.getSnapshot();
+  }
+
+  markQueued(owner: ReplayOrchestrationOwner): ReplaySessionSnapshot {
+    this.assertOwnership(owner);
+    this.#state = {
+      ...this.#state,
+      state: "queued",
+      activeRowIds: [],
+    };
+    return this.getSnapshot();
+  }
+
   start(owner: ReplayOrchestrationOwner, rowIds: number[]): ReplaySessionSnapshot {
     this.assertOwnership(owner);
     this.#state = {
@@ -75,7 +95,7 @@ export class ReplayController {
 
   fail(error: string, retryAt: bigint | null): ReplaySessionSnapshot {
     this.#state = {
-      state: "failed",
+      state: retryAt === null ? "failed" : "retry_wait",
       lastError: error,
       retryAt,
       activeRowIds: [],
@@ -111,5 +131,23 @@ export class ReplayController {
       ...this.#state,
       activeRowIds: [...this.#state.activeRowIds],
     };
+  }
+
+  getState(): ReplaySessionSnapshot["state"] {
+    return this.#state.state;
+  }
+
+  getOwner(): ReplayOrchestrationOwner | null {
+    return this.#owner;
+  }
+
+  getActiveRowIds(): number[] {
+    return [...this.#state.activeRowIds];
+  }
+
+  isRetryReady(now: bigint): boolean {
+    return this.#state.state !== "retry_wait" ||
+      this.#state.retryAt === null ||
+      now >= this.#state.retryAt;
   }
 }

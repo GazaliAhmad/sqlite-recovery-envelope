@@ -28,16 +28,18 @@ Establish the embedded persistence foundation using native Node.js storage, inde
 
 Develop the core logical state machine so the envelope can pivot routing posture based on arbitrary dependency telemetry.
 
-Phase 2 has only placeholder scaffolding today. It should not be treated as complete implementation work yet.
+Phase 2 is underway. The health/routing layer now has meaningful implementation progress, but it is not yet complete.
 
-* [ ] **Abstract Health Telemetry Trackers:** Replace the current placeholder health surface with a production-grade tracker for arbitrary, user-configured dependency names.
-* [ ] **Dynamic Ingress Evaluator:** Turn the current `inspectIngress()` scaffold into a stable state-machine decision engine.
-* [ ] **Posture Transition Logic:** Implement and validate the automated boundary state machine across five universal postures:
+* [~] **Abstract Health Telemetry Trackers:** Heartbeat-driven health transitions and explicit manual service-state overrides now exist for arbitrary dependency names; richer production semantics are still ahead.
+* [~] **Dynamic Ingress Evaluator:** `inspectIngress()` now returns richer routing assessments and reason codes, including threshold-driven protective-stop posture, but the state-machine is not finished yet.
+* [~] **Posture Transition Logic:** The core transition path is now validated across all five universal postures, with additional hardening still required around precedence and broader replay semantics:
 * `normal` (Healthy pass-through)
 * `degraded_bypass` (Throttled/alternate pathing)
 * `buffer_only` (Downstream down; local containment)
 * `gated_replay` (Downstream recovered; executing controlled backlog drain)
 * `protective_stop` (Storage constraints breached; shedding boundary load)
+
+* [~] **Replay Readiness Gates:** Replay now waits for configured healthy-heartbeat confirmation before draining backlog, but retry loops and richer recovery orchestration still belong to later work.
 
 
 
@@ -60,11 +62,12 @@ Phase 3 is still future work. Current replay code is only enough to support Phas
 
 Wrap the lower-level runtime in user-friendly adapters that can plug into multiple integration points.
 
-Phase 4 is not started in a release-quality sense. The current adapter surface is a developer scaffold only.
+Phase 4 is not started in a release-quality sense. The current adapter surface is still a developer scaffold, and this phase is where the package becomes comfortable to drop behind a real API, webhook, job, or queue boundary.
 
-* [ ] **Generic Delivery Adapter Interface:** Stabilize the adapter contract so integration-specific handlers reduce to a small generic delivery and buffering surface.
-* [ ] **First High-Level Adapter:** Turn the current adapter scaffold into a production-ready wrapper with safe replay orchestration.
-* [ ] **Rigid Control-Layer Segregation:** Preserve and validate typed `ReplayOwnershipError` boundaries as the adapter lifecycle becomes real.
+* [ ] **Boundary-Friendly Adapter Contract:** Stabilize the generic adapter contract so applications can wrap the core runtime cleanly behind HTTP handlers, webhook consumers, background workers, and queue processors without leaking topology-specific assumptions into the package.
+* [ ] **HTTP/Ingress Ergonomics:** Provide a clear boundary-integration story for `accept`, `buffer_only`, and `pause` outcomes so outer applications can translate envelope decisions into API-facing behavior without each consumer reinventing the same wrapper shape.
+* [ ] **Production-Ready Generic Adapter:** Turn the current adapter scaffold into a more complete wrapper with safe replay orchestration, healthier lifecycle semantics, and release-quality integration guidance.
+* [ ] **Rigid Control-Layer Segregation:** Preserve and validate typed `ReplayOwnershipError` boundaries so adapter-managed replay and manual runtime replay remain clearly separated as the public integration surface matures.
 
 ---
 

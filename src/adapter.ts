@@ -36,6 +36,7 @@ export class DeliveryRecoveryAdapter<TPayload = unknown> {
   }
 
   async pumpReplay(limit = 100): Promise<number> {
+    this.#runtime.queueReplay("adapter");
     const batch = this.#runtime.claimReplayBatch(limit, "adapter");
 
     for (const entry of batch) {

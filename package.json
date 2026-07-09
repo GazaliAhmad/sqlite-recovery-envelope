@@ -1,6 +1,6 @@
 {
   "name": "sqlite-recovery-envelope",
-  "version": "0.1.1",
+  "version": "0.2.4",
   "description": "Health-aware in-process recovery envelope with native node:sqlite buffering for fragile downstream systems.",
   "author": "Gazali Ahmad",
   "license": "MIT",
@@ -66,7 +66,11 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "test:phase1:config": "npm run build && node scripts/phase1-config-contract.mjs",
     "test:phase1:reservoir": "npm run build && node scripts/phase1-reservoir-contract.mjs",
-    "test:phase1": "npm run test:phase1:config && npm run test:phase1:reservoir"
+    "test:phase1": "npm run test:phase1:config && npm run test:phase1:reservoir",
+    "test:phase2:routing": "npm run build && node scripts/phase2-routing-contract.mjs",
+    "test:phase2:health": "npm run build && node scripts/phase2-health-contract.mjs",
+    "test:phase2:replay": "npm run build && node scripts/phase2-replay-contract.mjs",
+    "test:phase2": "npm run test:phase2:routing && npm run test:phase2:health && npm run test:phase2:replay"
   },
   "keywords": [
     "sqlite",

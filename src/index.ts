@@ -12,7 +12,11 @@ export {
 export { HealthTracker } from "./health.js";
 export { inspectEnvelopeSnapshot } from "./inspect.js";
 export { ReplayController, ReplayOwnershipError } from "./replay.js";
-export { createIngressDecision, deriveRoutingMode } from "./routing.js";
+export {
+  assessRouting,
+  createIngressDecision,
+  deriveRoutingMode,
+} from "./routing.js";
 export {
   EnvelopeRuntime,
   createEnvelopeRuntime,
@@ -28,12 +32,17 @@ export type {
   EnvelopeConfig,
   EnvelopeDeliveryMode,
   EnvelopeHealthState,
+  EnvelopeServiceSignalSource,
   EnvelopeIngressAction,
   EnvelopeIngressDecision,
   EnvelopeReplaySessionState,
   EnvelopeReplayConfig,
   EnvelopeReservoirConfig,
+  EnvelopeRoutingAssessment,
+  EnvelopeRoutingReasonCode,
   EnvelopeRoutingMode,
+  EnvelopeHealthSummary,
+  EnvelopeServiceCounts,
   EnvelopeServiceHealthConfig,
   EnvelopeServiceSnapshot,
   EnvelopeSnapshot,

@@ -50,6 +50,7 @@ export interface ResolvedEnvelopeConfig {
     fullOutageMaxWindowMs: number;
     pruneIntervalMs: number;
     pruneBatchSize: number;
+    protectiveStopPendingRowLimit: number | null;
   };
   replay: {
     healthConfirmationHeartbeats: number;
@@ -95,6 +96,7 @@ export function createDefaultEnvelopeConfig(): ResolvedEnvelopeConfig {
       fullOutageMaxWindowMs: 6 * 60 * 60 * 1_000,
       pruneIntervalMs: 60 * 1_000,
       pruneBatchSize: 1_000,
+      protectiveStopPendingRowLimit: null,
     },
     replay: {
       healthConfirmationHeartbeats: 3,
@@ -154,6 +156,9 @@ export function resolveEnvelopeConfig(config: EnvelopeConfig): ResolvedEnvelopeC
     defaults.reservoir.pruneIntervalMs,
   );
   const pruneBatchSize = config.reservoir.pruneBatchSize ?? defaults.reservoir.pruneBatchSize;
+  const protectiveStopPendingRowLimit =
+    config.reservoir.protectiveStopPendingRowLimit ??
+    defaults.reservoir.protectiveStopPendingRowLimit;
   const healthConfirmationHeartbeats =
     config.replay?.healthConfirmationHeartbeats ??
     defaults.replay.healthConfirmationHeartbeats;
@@ -166,6 +171,12 @@ export function resolveEnvelopeConfig(config: EnvelopeConfig): ResolvedEnvelopeC
   assertPositiveDuration(fullOutageMaxWindowMs, "reservoir.fullOutageMaxWindowMs");
   assertPositiveDuration(pruneIntervalMs, "reservoir.pruneIntervalMs");
   assertPositiveInteger(pruneBatchSize, "reservoir.pruneBatchSize");
+  if (protectiveStopPendingRowLimit !== null) {
+    assertPositiveInteger(
+      protectiveStopPendingRowLimit,
+      "reservoir.protectiveStopPendingRowLimit",
+    );
+  }
   assertPositiveInteger(
     healthConfirmationHeartbeats,
     "replay.healthConfirmationHeartbeats",
@@ -186,6 +197,7 @@ export function resolveEnvelopeConfig(config: EnvelopeConfig): ResolvedEnvelopeC
       fullOutageMaxWindowMs,
       pruneIntervalMs,
       pruneBatchSize,
+      protectiveStopPendingRowLimit,
     },
     replay: {
       healthConfirmationHeartbeats,

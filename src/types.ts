@@ -1,4 +1,5 @@
 export type EnvelopeHealthState = "online" | "degraded" | "offline";
+export type EnvelopeServiceSignalSource = "heartbeat" | "manual_override";
 
 export type EnvelopeRoutingMode =
   | "normal"
@@ -6,6 +7,15 @@ export type EnvelopeRoutingMode =
   | "buffer_only"
   | "gated_replay"
   | "protective_stop";
+
+export type EnvelopeRoutingReasonCode =
+  | "healthy_dependencies"
+  | "degraded_dependencies"
+  | "offline_dependencies"
+  | "replay_gate_closed"
+  | "replay_waiting_confirmation"
+  | "replay_retry_backoff"
+  | "protective_storage_pressure";
 
 export type EnvelopeIngressAction = "accept" | "buffer_only" | "pause";
 
@@ -44,6 +54,7 @@ export interface EnvelopeReservoirConfig {
   fullOutageMaxWindowMs?: number | string;
   pruneIntervalMs?: number | string;
   pruneBatchSize?: number;
+  protectiveStopPendingRowLimit?: number;
 }
 
 export interface EnvelopeReplayConfig {
@@ -62,6 +73,7 @@ export interface EnvelopeConfig {
 export interface EnvelopeIngressDecision {
   action: EnvelopeIngressAction;
   routingMode: EnvelopeRoutingMode;
+  reasonCode: EnvelopeRoutingReasonCode;
   deliveryMode: EnvelopeDeliveryMode;
   reason: string;
   shouldBuffer: boolean;
@@ -69,11 +81,34 @@ export interface EnvelopeIngressDecision {
   httpStatus: 202 | 503;
 }
 
+export interface EnvelopeServiceCounts {
+  online: number;
+  degraded: number;
+  offline: number;
+  total: number;
+}
+
+export interface EnvelopeHealthSummary {
+  counts: EnvelopeServiceCounts;
+  onlineServices: string[];
+  degradedServices: string[];
+  offlineServices: string[];
+}
+
+export interface EnvelopeRoutingAssessment {
+  routingMode: EnvelopeRoutingMode;
+  reasonCode: EnvelopeRoutingReasonCode;
+  affectedServices: string[];
+  health: EnvelopeHealthSummary;
+}
+
 export interface EnvelopeServiceSnapshot {
   service: string;
   state: EnvelopeHealthState;
   lastHeartbeatAt: bigint | null;
   consecutiveHealthyHeartbeats: number;
+  signalSource: EnvelopeServiceSignalSource;
+  manualOverrideReason: string | null;
 }
 
 export interface ReservoirStats {
@@ -95,6 +130,7 @@ export interface ReplaySessionSnapshot {
 export interface EnvelopeSnapshot {
   routingMode: EnvelopeRoutingMode;
   ingressDecision: EnvelopeIngressDecision;
+  routingAssessment: EnvelopeRoutingAssessment;
   services: EnvelopeServiceSnapshot[];
   replay: ReplaySessionSnapshot;
   reservoir: ReservoirStats;
@@ -107,6 +143,7 @@ export interface InspectedEnvelopeSnapshot {
   backlogPending: number;
   replayState: EnvelopeReplaySessionState;
   operatorAttention: boolean;
+  affectedServices: string[];
   summary: string;
 }
 

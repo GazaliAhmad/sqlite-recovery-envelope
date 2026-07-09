@@ -17,6 +17,7 @@ export function inspectEnvelopeSnapshot(
     backlogPending,
     replayState: snapshot.replay.state,
     operatorAttention,
+    affectedServices: [...snapshot.routingAssessment.affectedServices],
     summary: `${snapshot.routingMode}: ${snapshot.ingressDecision.reason}`,
   };
 }

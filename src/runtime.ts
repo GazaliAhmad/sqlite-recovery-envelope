@@ -12,10 +12,11 @@ import {
 import { HealthTracker } from "./health.js";
 import { inspectEnvelopeSnapshot } from "./inspect.js";
 import { ReplayController, ReplayOwnershipError } from "./replay.js";
-import { createIngressDecision, deriveRoutingMode } from "./routing.js";
+import { assessRouting, createIngressDecision } from "./routing.js";
 import { SQLiteReservoir } from "./storage.js";
 import type {
   EnvelopeConfig,
+  EnvelopeRoutingAssessment,
   EnvelopeSnapshot,
   IngressEvent,
   ReplayEntry,
@@ -41,20 +42,43 @@ export class EnvelopeRuntime {
     this.#now = now;
     this.#health = new HealthTracker(this.#config, now);
     this.#replay = new ReplayController(this.#config.replay.pauseLiveFlowDuringReplay);
-    this.#reservoir = new SQLiteReservoir(this.#config);
+    this.#reservoir = new SQLiteReservoir(this.#config, now);
   }
 
   observeHeartbeat(service: string, at = this.#now()) {
-    return this.#health.observeHeartbeat(service, at);
+    const snapshot = this.#health.observeHeartbeat(service, at);
+    this.#syncReplayReadiness();
+    return snapshot;
   }
 
-  getIngressDecision() {
-    const routingMode = deriveRoutingMode(
+  overrideServiceState(
+    service: string,
+    nextState: "online" | "degraded" | "offline",
+    reason: string | null = null,
+    at = this.#now(),
+  ) {
+    const snapshot = this.#health.overrideServiceState(service, nextState, reason, at);
+    this.#syncReplayReadiness();
+    return snapshot;
+  }
+
+  clearServiceStateOverride(service: string, at = this.#now()) {
+    const snapshot = this.#health.clearServiceStateOverride(service, at);
+    this.#syncReplayReadiness();
+    return snapshot;
+  }
+
+  getRoutingAssessment(): EnvelopeRoutingAssessment {
+    return assessRouting(
       this.#health,
       this.#replay,
       this.#reservoir.getStats(),
+      this.#config.reservoir.protectiveStopPendingRowLimit,
     );
-    return createIngressDecision(routingMode);
+  }
+
+  getIngressDecision() {
+    return createIngressDecision(this.getRoutingAssessment());
   }
 
   inspectIngress<TPayload>(event: IngressEvent<TPayload>) {
@@ -68,7 +92,18 @@ export class EnvelopeRuntime {
   }
 
   queueReplay(owner: ReplayOrchestrationOwner = "manual") {
-    return this.#replay.queue(owner);
+    if (this.#reservoir.getStats().totalPendingRows === 0) {
+      this.#replay.assertOwnership(owner);
+      return this.#replay.reset();
+    }
+    const snapshot = this.#replay.queue(owner);
+    this.#syncReplayReadiness(owner);
+    return snapshot;
+  }
+
+  resetReplay(owner: ReplayOrchestrationOwner = "manual") {
+    this.#replay.assertOwnership(owner);
+    return this.#replay.reset();
   }
 
   claimReplayBatch(
@@ -76,22 +111,46 @@ export class EnvelopeRuntime {
     owner: ReplayOrchestrationOwner = "manual",
   ): ReplayEntry[] {
     this.#replay.assertOwnership(owner);
+    this.#syncReplayReadiness(owner);
+    const replayState = this.#replay.getState();
+    if (replayState === "waiting_confirmation") {
+      return [];
+    }
+    if (replayState === "retry_wait" && !this.#replay.isRetryReady(this.#now())) {
+      return [];
+    }
+    if (!this.#isReplayReady()) {
+      return [];
+    }
     const batch = this.#reservoir.claimReplayBatch(limit);
+    if (batch.length === 0) {
+      return [];
+    }
     this.#replay.start(owner, batch.map((entry) => entry.rowId));
     return batch;
   }
 
   acknowledgeReplayBatch(rowIds: readonly number[]): number {
     const updated = this.#reservoir.markDelivered(rowIds);
-    if (this.#reservoir.getStats().totalPendingRows === 0) {
+    const remainingPendingRows = this.#reservoir.getStats().totalPendingRows;
+    if (remainingPendingRows === 0) {
       this.#replay.complete();
       this.#replay.reset();
       this.#health.resetConsecutiveHealthyHeartbeats();
+      return updated;
     }
+
+    const owner = this.#replay.getOwner() ?? "manual";
+    this.#replay.markQueued(owner);
+    this.#syncReplayReadiness(owner);
     return updated;
   }
 
   failReplay(error: string): void {
+    const activeRowIds = this.#replay.getActiveRowIds();
+    if (activeRowIds.length > 0) {
+      this.#reservoir.releaseReplayBatch(activeRowIds);
+    }
     const retryAt = this.#now() + BigInt(this.#config.replay.retryBackoffMs);
     this.#replay.fail(error, retryAt);
   }
@@ -108,14 +167,11 @@ export class EnvelopeRuntime {
   }
 
   getSnapshot(): EnvelopeSnapshot {
-    const routingMode = deriveRoutingMode(
-      this.#health,
-      this.#replay,
-      this.#reservoir.getStats(),
-    );
+    const routingAssessment = this.getRoutingAssessment();
     return {
-      routingMode,
-      ingressDecision: createIngressDecision(routingMode),
+      routingMode: routingAssessment.routingMode,
+      ingressDecision: createIngressDecision(routingAssessment),
+      routingAssessment,
       services: this.#health.getSnapshot(),
       replay: this.#replay.getSnapshot(),
       reservoir: this.#reservoir.getStats(),
@@ -129,10 +185,51 @@ export class EnvelopeRuntime {
   close(): void {
     this.#reservoir.close();
   }
+
+  #isReplayReady(): boolean {
+    const health = this.#health.getSummary();
+    if (health.counts.total === 0 || health.counts.online !== health.counts.total) {
+      return false;
+    }
+
+    return this.#health.getMinimumConsecutiveHealthyHeartbeats() >=
+      this.#config.replay.healthConfirmationHeartbeats;
+  }
+
+  #syncReplayReadiness(owner: ReplayOrchestrationOwner = "manual"): void {
+    const replayState = this.#replay.getState();
+    if (
+      replayState !== "queued" &&
+      replayState !== "waiting_confirmation" &&
+      replayState !== "retry_wait"
+    ) {
+      return;
+    }
+
+    const effectiveOwner = this.#replay.getOwner() ?? owner;
+    if (replayState === "retry_wait" && !this.#replay.isRetryReady(this.#now())) {
+      return;
+    }
+
+    if (this.#reservoir.getStats().totalPendingRows === 0) {
+      this.#replay.markQueued(effectiveOwner);
+      return;
+    }
+
+    if (this.#isReplayReady()) {
+      this.#replay.markQueued(effectiveOwner);
+      return;
+    }
+
+    this.#replay.waitForConfirmation(effectiveOwner);
+  }
 }
 
-export function createEnvelopeRuntime(config: EnvelopeConfig): EnvelopeRuntime {
-  return new EnvelopeRuntime(config);
+export function createEnvelopeRuntime(
+  config: EnvelopeConfig,
+  now?: () => bigint,
+): EnvelopeRuntime {
+  return new EnvelopeRuntime(config, now);
 }
 
 export function createEnvelopeRuntimeFromFile(

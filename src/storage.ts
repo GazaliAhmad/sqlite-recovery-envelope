@@ -11,9 +11,14 @@ import type {
 } from "./types.js";
 
 type ReplayState = "pending" | "replaying" | "delivered" | "dead_letter";
+type ReservoirNow = () => bigint;
 
 function normalizeDatabasePath(databasePath: string): string {
   return databasePath === ":memory:" ? databasePath : resolve(databasePath);
+}
+
+function createReservoirWallClockNow(): ReservoirNow {
+  return () => BigInt(Date.now());
 }
 
 export class ReservoirStartupError extends Error {
@@ -63,9 +68,14 @@ function parseEvent(serialized: string): IngressEvent {
 export class SQLiteReservoir {
   readonly #db: DatabaseSync;
   readonly #config: ResolvedEnvelopeConfig;
+  readonly #now: ReservoirNow;
 
-  constructor(config: ResolvedEnvelopeConfig) {
+  constructor(
+    config: ResolvedEnvelopeConfig,
+    now: ReservoirNow = createReservoirWallClockNow(),
+  ) {
     this.#config = config;
+    this.#now = now;
     try {
       if (config.reservoir.databasePath !== ":memory:") {
         mkdirSync(dirname(normalizeDatabasePath(config.reservoir.databasePath)), {
@@ -85,20 +95,22 @@ export class SQLiteReservoir {
     const statement = this.#db.prepare(`
       INSERT INTO ingress_events (
         event_id,
+        monitor_ingest_at_ms,
         event_timestamp_ms,
         payload_json,
         routing_mode,
         replay_state,
         created_at_ms,
         updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    const now = Number(event.timestamp);
+    const now = Number(this.#now());
     const replayState: ReplayState = "pending";
     const result = statement.run(
       event.id,
       now,
+      Number(event.timestamp),
       serializeEvent(event),
       decision.routingMode,
       replayState,
@@ -118,7 +130,7 @@ export class SQLiteReservoir {
     `);
 
     let updated = 0;
-    const now = Date.now();
+    const now = Number(this.#now());
     for (const rowId of rowIds) {
       const result = statement.run(now, rowId);
       updated += Number(result.changes);
@@ -145,7 +157,7 @@ export class SQLiteReservoir {
       WHERE row_id = ?
     `);
 
-    const now = Date.now();
+    const now = Number(this.#now());
     for (const row of rows) {
       update.run(now, row.row_id);
     }
@@ -165,7 +177,7 @@ export class SQLiteReservoir {
     `);
 
     let updated = 0;
-    const now = Date.now();
+    const now = Number(this.#now());
     for (const rowId of rowIds) {
       updated += Number(statement.run(now, rowId).changes);
     }
@@ -173,7 +185,8 @@ export class SQLiteReservoir {
   }
 
   reclaimStaleReplayRows(retryBackoffMs: number): number {
-    const cutoff = Date.now() - retryBackoffMs;
+    const now = Number(this.#now());
+    const cutoff = now - retryBackoffMs;
     const result = this.#db
       .prepare(`
         UPDATE ingress_events
@@ -182,7 +195,7 @@ export class SQLiteReservoir {
         WHERE replay_state = 'replaying'
           AND updated_at_ms <= ?
       `)
-      .run(Date.now(), cutoff);
+      .run(now, cutoff);
 
     return Number(result.changes);
   }
@@ -198,7 +211,7 @@ export class SQLiteReservoir {
         SELECT row_id
         FROM ingress_events
         WHERE replay_state IN ('pending', 'replaying')
-          AND event_timestamp_ms <= ?
+          AND monitor_ingest_at_ms <= ?
         ORDER BY row_id ASC
         LIMIT ?
       `)
@@ -227,7 +240,7 @@ export class SQLiteReservoir {
           SUM(CASE WHEN replay_state = 'delivered' THEN 1 ELSE 0 END) AS delivered_rows,
           SUM(CASE WHEN replay_state = 'replaying' THEN 1 ELSE 0 END) AS replaying_rows,
           SUM(CASE WHEN replay_state = 'dead_letter' THEN 1 ELSE 0 END) AS dead_letter_rows,
-          MIN(CASE WHEN replay_state = 'pending' THEN event_timestamp_ms END) AS oldest_pending
+          MIN(CASE WHEN replay_state = 'pending' THEN monitor_ingest_at_ms END) AS oldest_pending
         FROM ingress_events
       `)
       .get() as {
@@ -259,6 +272,7 @@ export class SQLiteReservoir {
       CREATE TABLE IF NOT EXISTS ingress_events (
         row_id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_id TEXT NOT NULL,
+        monitor_ingest_at_ms INTEGER NOT NULL,
         event_timestamp_ms INTEGER NOT NULL,
         payload_json TEXT NOT NULL,
         routing_mode TEXT NOT NULL,
@@ -272,6 +286,9 @@ export class SQLiteReservoir {
 
       CREATE INDEX IF NOT EXISTS idx_ingress_events_timestamp
       ON ingress_events (event_timestamp_ms);
+
+      CREATE INDEX IF NOT EXISTS idx_ingress_events_monitor_ingest
+      ON ingress_events (monitor_ingest_at_ms);
     `);
   }
 }

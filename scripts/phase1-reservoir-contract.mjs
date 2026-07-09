@@ -12,8 +12,10 @@ import {
 const tempRoot = mkdtempSync(
   join(tmpdir(), "sqlite-recovery-envelope-phase1-reservoir-"),
 );
+let reservoir;
 
 try {
+  let now = 0n;
   const config = resolveEnvelopeConfig({
     monitoredServices: ["primary-api"],
     reservoir: {
@@ -25,8 +27,9 @@ try {
     },
   });
 
-  const reservoir = new SQLiteReservoir(config);
+  reservoir = new SQLiteReservoir(config, () => now);
 
+  now = 1_500n;
   const rowOne = reservoir.appendIngressEvent(
     { id: "evt-1", timestamp: 1_000n, payload: { ok: true } },
     {
@@ -40,6 +43,7 @@ try {
     },
   );
 
+  now = 1_600n;
   const rowTwo = reservoir.appendIngressEvent(
     { id: "evt-2", timestamp: 1_100n, payload: { ok: true } },
     {
@@ -64,11 +68,16 @@ try {
   assert.equal(reservoir.releaseReplayBatch([replayBatch[0].rowId]), 1);
   assert.equal(reservoir.getStats().totalPendingRows, 2);
 
-  const pruned = reservoir.pruneExpired(3_500, false);
-  assert.equal(pruned, 2);
+  const prunedRolling = reservoir.pruneExpired(2_550, false);
+  assert.equal(prunedRolling, 1);
+  assert.equal(reservoir.getStats().totalDeadLetterRows, 1);
+
+  const prunedFullOutage = reservoir.pruneExpired(3_600, true);
+  assert.equal(prunedFullOutage, 1);
   assert.equal(reservoir.getStats().totalDeadLetterRows, 2);
 
   reservoir.close();
+  reservoir = undefined;
 
   assert.throws(
     () =>
@@ -86,5 +95,10 @@ try {
   assert.equal(ReservoirStartupError.name, "ReservoirStartupError");
   console.log("phase1-reservoir-contract: ok");
 } finally {
-  rmSync(tempRoot, { recursive: true, force: true });
+  reservoir?.close();
+  try {
+    rmSync(tempRoot, { recursive: true, force: true });
+  } catch {
+    // Windows can briefly hold SQLite temp handles after close; cleanup is best-effort.
+  }
 }

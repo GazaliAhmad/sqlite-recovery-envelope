@@ -25,25 +25,29 @@ Unlike heavy brokers that require external infrastructure, or in-memory retry lo
 
 ## Current Status
 
-The repository is currently at **v0.1.1**, with **Phase 1 complete** for the storage/bootstrap foundation.
+The repository is currently at **v0.2.4**, with **Phase 1 complete** and the first major **Phase 2** runtime layer in place.
 
-That means the package now has a real Node.js `>= 22.13.0` TypeScript scaffold, a native `node:sqlite` storage baseline, config/bootstrap helpers, startup validation, and Phase 1 contract checks. The deeper routing, replay, adapter, and operator semantics are still under active development rather than release-complete.
+That means the package now has a real Node.js `>= 22.13.0` TypeScript scaffold, a native `node:sqlite` storage baseline, config/bootstrap helpers, startup validation, Phase 1 contract checks, and meaningful Phase 2 routing/health/replay-gating work. Replay, adapter lifecycle, and operator semantics are still under active development rather than release-complete.
 
 Phase 1 validation commands:
 
 ```bash
 npm run check
 npm run test:phase1
+npm run test:phase2
 ```
 
 ## Core Features
 
 * **Generic Monitor Core:** Tracks arbitrary named dependencies instead of hard-coding a single topology.
 * **Zero-Dependency Storage Core:** Uses native Node.js `node:sqlite` with no external database service.
-* **Policy-Driven Routing:** Flips between pass-through, degraded handling, buffering, and protective pause based on real-time health signals.
+* **Policy-Driven Routing:** Flips between pass-through, degraded handling, buffering, and protective pause based on real-time health signals with explicit routing assessments and reason codes.
 * **Downstream Safety Gating:** Keeps live flow gated when required so backlog recovery does not stampede a freshly recovered downstream.
 * **Fail-Fast Safety:** Prevents manual replay control and adapter-managed replay from colliding on the same runtime.
 * **Automatic Housekeeping:** Prunes old buffered rows in bounded batches to keep disk usage constrained during longer outages.
+* **Separated Internal Timing:** Uses a monotonic-backed internal runtime/storage clock while preserving event timestamps separately for payload timing.
+* **Operator Replay Reset:** Lets callers return replay state to idle explicitly when a queued drain should be canceled or restarted later.
+* **Replay Health Confirmation Gate:** Holds queued replay in `waiting_confirmation` until monitored services satisfy the configured healthy-heartbeat threshold.
 
 ## Install
 
@@ -62,6 +66,36 @@ This package is intended to expose:
 * optional **high-level adapters** for HTTP ingress, queue consumers, pipelines, or specialized "keep watch" integrations
 
 The generic runtime is the reusable foundation. Adapters should be thin wrappers around it.
+
+## Deployment Model
+
+`sqlite-recovery-envelope` is meant to be deployed as an **embedded library inside the server process that owns the ingress boundary**.
+
+That means:
+
+* your API worker, webhook receiver, job runner, or queue consumer loads this package directly
+* the same process decides whether to pass through, buffer locally, replay later, or pause
+* the SQLite reservoir lives on the same host's local filesystem as that process
+
+This repo is **generic in topology**, not generic in deployment shape.
+
+So it should stay:
+
+* **topology-agnostic:** callers choose the monitored service names, payload shape, and delivery hook
+* **deployment-simple:** no separate broker, no standalone control plane, and no remote database requirement just to use the core envelope
+
+Recommended server-style deployment looks like:
+
+* config from inline parameters, `recovery.config.json`, or `SQLITE_RECOVERY_ENVELOPE_CONFIG`
+* a host-local SQLite path such as `./.recovery-reservoir/storage.sqlite` during development
+* a server-local writable path owned by the service account in production
+* process supervision through your normal application runtime such as `systemd`, PM2, Docker, or another service manager
+
+Avoid treating this package as:
+
+* a separate central recovery service that other applications call over the network
+* a required standalone daemon
+* a substitute for validated local-disk requirements around SQLite durability and locking
 
 ## Quick Start (Pluggable Adapter Shape)
 
@@ -165,6 +199,18 @@ The envelope continuously balances system load and ingress contracts by pivoting
 | **`gated_replay`** | Delivery path recovered and backlog is draining. | Live flow can remain clamped while replay finishes. | `202 Accepted` |
 | **`protective_stop`** | SQLite reservoir limits are breached or local storage pressure is unsafe. | Admission refused to shield the host or dependency. | `503 Service Unavailable` |
 
+Current Phase 2 progress:
+
+* health transitions now drive `online`, `degraded`, and `offline` dependency states
+* runtime routing decisions now expose reason codes, affected services, and aggregate health summaries
+* deterministic Phase 2 routing validation now covers `normal`, `degraded_bypass`, `buffer_only`, `gated_replay`, and threshold-based `protective_stop`
+* replay gating currently takes precedence over protective-stop admission while a replay gate is still active
+* replay now honors `healthConfirmationHeartbeats` and waits in `waiting_confirmation` until monitored services are healthy enough to start draining backlog
+* replay confirmation now depends on fresh recovery heartbeats after stale or overridden health periods instead of reusing old healthy counts
+* replay failures now enter `retry_wait`, keep live flow gated during backoff, and still require fresh health confirmation before retry draining resumes
+* replay-gated ingress now exposes distinct reason codes for waiting confirmation versus retry backoff instead of flattening every gated replay condition into one generic reason
+* replay queuing is now a no-op when no backlog exists, avoiding misleading replay-gate state without pending work
+
 ## Retention & Storage Realities
 
 The `sqlite-recovery-envelope` uses an **expiry-driven retention** model rather than immediately hard-rejecting every new item once an outage ceiling is crossed.
@@ -172,6 +218,11 @@ The `sqlite-recovery-envelope` uses an **expiry-driven retention** model rather 
 * Reaching the maximum outage cutoff does not automatically imply instant hard rejection.
 * The runtime can continue to accept and buffer ingress while surfacing backpressure posture to the caller.
 * Older unacknowledged rows age out through bounded background pruning and move into a deterministic `dead_letter` state.
+
+The current storage layer now also separates:
+
+* event time carried on `event.timestamp`
+* internal monitor-ingest/runtime time used for retention and replay bookkeeping
 
 ## Safety Invariants
 
@@ -190,6 +241,22 @@ Current exported helpers:
 * `loadEnvelopeConfigFromEnvironment()`
 * `createEnvelopeRuntimeFromFile()`
 * `createEnvelopeRuntimeFromEnvironment()`
+
+Current runtime replay helpers:
+
+* `queueReplay()`
+* `claimReplayBatch()`
+* `acknowledgeReplayBatch()`
+* `releaseReplayBatch()`
+* `resetReplay()`
+
+Current replay-start behavior:
+
+* `queueReplay()` can move replay into `waiting_confirmation` when backlog exists but monitored services have not yet met the configured healthy-heartbeat threshold
+* `claimReplayBatch()` returns no rows until that confirmation threshold is satisfied
+* the adapter now queues replay before attempting a pump so the same gate semantics apply at both runtime and adapter level
+* stale health periods and manual overrides reset healthy-heartbeat confirmation so recovery replay requires fresh observed heartbeats
+* failed replay now enters `retry_wait`, releases the claimed batch back to pending, and blocks replay claims until backoff has elapsed and health has been reconfirmed
 
 A complete generic configuration shape looks like this:
 
@@ -237,6 +304,10 @@ process.env.SQLITE_RECOVERY_ENVELOPE_CONFIG = "./recovery.config.json";
 const config = loadEnvelopeConfigFromEnvironment();
 const runtime = createEnvelopeRuntimeFromEnvironment();
 ```
+
+If you do not override `reservoir.databasePath`, the package creates `./.recovery-reservoir/storage.sqlite` on the host where the process runs.
+
+On a server, prefer a host-local writable path owned by the service account. Avoid read-only mounts, synced workspace folders, and network filesystems unless you have explicitly validated them for SQLite locking and durability.
 
 ## License
 
