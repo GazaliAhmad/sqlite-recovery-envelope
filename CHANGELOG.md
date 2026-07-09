@@ -1,3 +1,33 @@
+## v0.3.4
+
+- made adapter-managed replay acknowledge rows one at a time so a mid-batch failure no longer causes already-delivered replay rows to be re-queued and duplicated on retry
+- added adapter-side `resetReplay()`, `restartReplay()`, and reservoir-settings passthroughs so adapter-owned runtimes have explicit operator recovery controls after terminal replay failure
+- added a dedicated Phase 3 adapter orchestration contract covering partial replay delivery failure, terminal adapter-owned replay failure, explicit operator restart, and clean replay completion after restart
+
+## v0.3.3
+
+- added configurable `replay.maxReplayAttempts` so repeated replay failures can transition into a terminal `failed` posture instead of retrying forever
+- made terminal replay failure keep ingress clamped with a distinct `replay_terminal_failure` routing reason until an operator explicitly re-queues replay
+- added a dedicated Phase 3 terminal-failure contract covering retry-limit exhaustion, terminal replay gating, buffered ingress under terminal failure, and manual replay restart after operator intervention
+
+## v0.3.2
+
+- turned replay retry backoff into a configurable bounded exponential policy with `replay.retryBackoffMultiplier` and `replay.maxRetryBackoffMs`
+- added `retryCount` to replay snapshots so callers can observe retry escalation directly across repeated failed drain attempts
+- added a dedicated Phase 3 retry-loop contract covering first-retry base delay, exponential growth across repeated failures, max-backoff clamping, and retry-count reset after successful drain completion
+
+## v0.3.1
+
+- added configurable `replay.recoveryStabilizationMs` so replay can require dependencies to remain continuously healthy for a minimum time window, not just hit a heartbeat count
+- made replay readiness reset cleanly after degraded/manual override flaps, so recovery drain waits for a fresh healthy stabilization period before resuming
+- added a dedicated Phase 3 recovery-stability contract covering stabilization windows, flapping recovery resets, and replay start after sustained health
+
+## v0.3.0
+
+- made active replay clamping strict so ingress remains `gated_replay` while replay-owned rows are still actively draining, even when the current batch has already been claimed out of pending storage
+- closed the manual replay-start loophole by requiring `queueReplay()` before `claimReplayBatch()` can begin a drain cycle, making replay start policy explicit instead of allowing silent idle-state claims
+- added a dedicated Phase 3 clamping contract covering active replay live-flow gating, buffered ingress during drain, and clean return to normal routing after replay completion
+
 ## v0.2.9
 
 - added a deterministic Phase 2 `10-minute` smoke contract that walks one runtime through healthy ingress, outage buffering, replay confirmation gating, retry backoff, and final backlog drain without relying on real elapsed time

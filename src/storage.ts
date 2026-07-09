@@ -7,6 +7,7 @@ import type {
   EnvelopeIngressDecision,
   IngressEvent,
   ReplayEntry,
+  ReservoirStorageSettings,
   ReservoirStats,
 } from "./types.js";
 
@@ -41,6 +42,21 @@ export class ReservoirStartupError extends Error {
     this.databasePath = databasePath;
     this.resolvedPath = resolvedPath;
     this.cause = cause;
+  }
+}
+
+function mapSynchronousMode(value: number): string {
+  switch (value) {
+    case 0:
+      return "OFF";
+    case 1:
+      return "NORMAL";
+    case 2:
+      return "FULL";
+    case 3:
+      return "EXTRA";
+    default:
+      return String(value);
   }
 }
 
@@ -85,6 +101,7 @@ export class SQLiteReservoir {
       this.#db = new DatabaseSync(config.reservoir.databasePath);
       this.#db.exec("PRAGMA journal_mode = WAL");
       this.#db.exec("PRAGMA synchronous = NORMAL");
+      this.#assertStorageSettings();
       this.#bootstrap();
     } catch (error) {
       throw new ReservoirStartupError(config.reservoir.databasePath, error);
@@ -285,6 +302,20 @@ export class SQLiteReservoir {
     };
   }
 
+  getStorageSettings(): ReservoirStorageSettings {
+    const journalModeRow = this.#db
+      .prepare("PRAGMA journal_mode")
+      .get() as { journal_mode: string };
+    const synchronousRow = this.#db
+      .prepare("PRAGMA synchronous")
+      .get() as { synchronous: number };
+
+    return {
+      journalMode: journalModeRow.journal_mode,
+      synchronous: mapSynchronousMode(synchronousRow.synchronous),
+    };
+  }
+
   close(): void {
     this.#db.close();
   }
@@ -312,5 +343,20 @@ export class SQLiteReservoir {
       CREATE INDEX IF NOT EXISTS idx_ingress_events_monitor_ingest
       ON ingress_events (monitor_ingest_at_ms);
     `);
+  }
+
+  #assertStorageSettings(): void {
+    const settings = this.getStorageSettings();
+    if (settings.journalMode.toLowerCase() !== "wal") {
+      throw new Error(
+        `SQLite reservoir requires WAL journaling, but "${settings.journalMode}" is active. ` +
+          `This usually means the configured databasePath is on a filesystem that does not support SQLite WAL shared-memory behavior.`,
+      );
+    }
+    if (settings.synchronous !== "NORMAL") {
+      throw new Error(
+        `SQLite reservoir requires synchronous=NORMAL, but "${settings.synchronous}" is active.`,
+      );
+    }
   }
 }

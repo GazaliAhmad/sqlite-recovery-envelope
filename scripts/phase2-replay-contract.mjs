@@ -195,6 +195,7 @@ try {
     payload: { example: "reset" },
   });
   resetRuntime.observeHeartbeat("primary-api", now);
+  resetRuntime.queueReplay();
   const resetBatch = resetRuntime.claimReplayBatch(10);
   assert.equal(resetBatch.length, 1);
   assert.equal(resetRuntime.getSnapshot().replay.state, "active");

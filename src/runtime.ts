@@ -21,6 +21,7 @@ import type {
   IngressEvent,
   ReplayEntry,
   ReplayOrchestrationOwner,
+  ReservoirStorageSettings,
 } from "./types.js";
 
 function createMonotonicNow(): () => bigint {
@@ -92,6 +93,10 @@ export class EnvelopeRuntime {
   }
 
   queueReplay(owner: ReplayOrchestrationOwner = "manual") {
+    if (this.#replay.getState() === "failed" && owner !== "manual") {
+      this.#replay.assertOwnership(owner);
+      return this.#replay.getSnapshot();
+    }
     if (this.#reservoir.getStats().totalPendingRows === 0) {
       this.#replay.assertOwnership(owner);
       return this.#replay.reset();
@@ -117,6 +122,9 @@ export class EnvelopeRuntime {
     this.#replay.assertOwnership(owner);
     this.#syncReplayReadiness(owner);
     const replayState = this.#replay.getState();
+    if (replayState === "idle" || replayState === "completed" || replayState === "failed") {
+      return [];
+    }
     if (replayState === "waiting_confirmation") {
       return [];
     }
@@ -136,11 +144,20 @@ export class EnvelopeRuntime {
 
   acknowledgeReplayBatch(rowIds: readonly number[]): number {
     const updated = this.#reservoir.markDelivered(rowIds);
-    const remainingPendingRows = this.#reservoir.getStats().totalPendingRows;
-    if (remainingPendingRows === 0) {
+    if (updated === 0) {
+      return updated;
+    }
+
+    const stats = this.#reservoir.getStats();
+    if (stats.totalPendingRows === 0 && stats.totalReplayingRows === 0) {
       this.#replay.complete();
       this.#replay.reset();
       this.#health.resetConsecutiveHealthyHeartbeats();
+      return updated;
+    }
+
+    if (this.#replay.getState() === "active") {
+      this.#reconcileActiveReplayState();
       return updated;
     }
 
@@ -155,7 +172,10 @@ export class EnvelopeRuntime {
     if (activeRowIds.length > 0) {
       this.#reservoir.releaseReplayBatch(activeRowIds);
     }
-    const retryAt = this.#now() + BigInt(this.#config.replay.retryBackoffMs);
+    const attemptNumber = this.#replay.getRetryCount() + 1;
+    const retryAt = this.#shouldEnterTerminalFailure(attemptNumber)
+      ? null
+      : this.#now() + BigInt(this.#computeRetryBackoffDelay(attemptNumber));
     this.#replay.fail(error, retryAt);
   }
 
@@ -197,6 +217,10 @@ export class EnvelopeRuntime {
     return inspectEnvelopeSnapshot(this.getSnapshot());
   }
 
+  getReservoirStorageSettings(): ReservoirStorageSettings {
+    return this.#reservoir.getStorageSettings();
+  }
+
   close(): void {
     this.#reservoir.close();
   }
@@ -207,8 +231,15 @@ export class EnvelopeRuntime {
       return false;
     }
 
-    return this.#health.getMinimumConsecutiveHealthyHeartbeats() >=
-      this.#config.replay.healthConfirmationHeartbeats;
+    if (
+      this.#health.getMinimumConsecutiveHealthyHeartbeats() <
+      this.#config.replay.healthConfirmationHeartbeats
+    ) {
+      return false;
+    }
+
+    return this.#health.getMinimumOnlineStabilityDuration() >=
+      BigInt(this.#config.replay.recoveryStabilizationMs);
   }
 
   #syncReplayReadiness(owner: ReplayOrchestrationOwner = "manual"): void {
@@ -249,7 +280,8 @@ export class EnvelopeRuntime {
     if (
       replayState !== "queued" &&
       replayState !== "waiting_confirmation" &&
-      replayState !== "retry_wait"
+      replayState !== "retry_wait" &&
+      replayState !== "failed"
     ) {
       return;
     }
@@ -290,6 +322,19 @@ export class EnvelopeRuntime {
 
     this.#replay.markQueued(owner);
     this.#syncReplayReadiness(owner);
+  }
+
+  #computeRetryBackoffDelay(attemptNumber: number): number {
+    const replayConfig = this.#config.replay;
+    const growthPower = Math.max(0, attemptNumber - 1);
+    const computedDelay =
+      replayConfig.retryBackoffMs * (replayConfig.retryBackoffMultiplier ** growthPower);
+    return Math.min(replayConfig.maxRetryBackoffMs, Math.floor(computedDelay));
+  }
+
+  #shouldEnterTerminalFailure(attemptNumber: number): boolean {
+    const maxReplayAttempts = this.#config.replay.maxReplayAttempts;
+    return maxReplayAttempts !== null && attemptNumber >= maxReplayAttempts;
   }
 }
 

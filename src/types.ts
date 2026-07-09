@@ -15,6 +15,7 @@ export type EnvelopeRoutingReasonCode =
   | "replay_gate_closed"
   | "replay_waiting_confirmation"
   | "replay_retry_backoff"
+  | "replay_terminal_failure"
   | "protective_storage_pressure";
 
 export type EnvelopeIngressAction = "accept" | "buffer_only" | "pause";
@@ -59,8 +60,12 @@ export interface EnvelopeReservoirConfig {
 
 export interface EnvelopeReplayConfig {
   healthConfirmationHeartbeats?: number;
+  recoveryStabilizationMs?: number | string;
   pauseLiveFlowDuringReplay?: boolean;
   retryBackoffMs?: number | string;
+  retryBackoffMultiplier?: number;
+  maxRetryBackoffMs?: number | string;
+  maxReplayAttempts?: number | null;
 }
 
 export interface EnvelopeConfig {
@@ -120,10 +125,16 @@ export interface ReservoirStats {
   oldestPendingTimestamp: bigint | null;
 }
 
+export interface ReservoirStorageSettings {
+  journalMode: string;
+  synchronous: string;
+}
+
 export interface ReplaySessionSnapshot {
   state: EnvelopeReplaySessionState;
   lastError: string | null;
   retryAt: bigint | null;
+  retryCount: number;
   activeRowIds: number[];
 }
 

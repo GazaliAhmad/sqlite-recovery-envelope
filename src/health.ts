@@ -11,6 +11,7 @@ type MonotonicNow = () => bigint;
 interface InternalHealthState {
   service: string;
   lastHeartbeatAt: bigint | null;
+  onlineSinceAt: bigint | null;
   consecutiveHealthyHeartbeats: number;
   manualOverrideState: EnvelopeHealthState | null;
   manualOverrideReason: string | null;
@@ -30,6 +31,7 @@ export class HealthTracker {
       this.#services.set(service, {
         service,
         lastHeartbeatAt: null,
+        onlineSinceAt: null,
         consecutiveHealthyHeartbeats: 0,
         manualOverrideState: null,
         manualOverrideReason: null,
@@ -49,6 +51,7 @@ export class HealthTracker {
       this.#deriveState(service, at).state === "online";
 
     state.lastHeartbeatAt = at;
+    state.onlineSinceAt = wasOnline ? state.onlineSinceAt ?? at : at;
     state.consecutiveHealthyHeartbeats = wasOnline
       ? state.consecutiveHealthyHeartbeats + 1
       : 1;
@@ -99,6 +102,23 @@ export class HealthTracker {
     }, Number.POSITIVE_INFINITY);
   }
 
+  getMinimumOnlineStabilityDuration(at = this.#now()): bigint {
+    const services = this.getSnapshot(at);
+    if (services.length === 0) {
+      return 0n;
+    }
+
+    return [...this.#services.values()].reduce((minimum, state) => {
+      const snapshot = services.find((service) => service.service === state.service);
+      if (!snapshot || snapshot.state !== "online" || state.onlineSinceAt === null) {
+        return 0n;
+      }
+
+      const duration = at - state.onlineSinceAt;
+      return minimum < duration ? minimum : duration;
+    }, BigInt(Number.MAX_SAFE_INTEGER));
+  }
+
   getSummary(at = this.#now()): EnvelopeHealthSummary {
     const services = this.getSnapshot(at);
     const onlineServices = services
@@ -144,6 +164,7 @@ export class HealthTracker {
     state.manualOverrideState = nextState;
     state.manualOverrideReason = reason;
     state.manualOverrideObservedAt = observedAt;
+    state.onlineSinceAt = null;
     state.consecutiveHealthyHeartbeats = 0;
 
     return this.getServiceSnapshot(service, observedAt);
@@ -158,6 +179,7 @@ export class HealthTracker {
     state.manualOverrideState = null;
     state.manualOverrideReason = null;
     state.manualOverrideObservedAt = null;
+    state.onlineSinceAt = null;
     state.consecutiveHealthyHeartbeats = 0;
 
     return this.getServiceSnapshot(service, at);

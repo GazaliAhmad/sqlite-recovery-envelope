@@ -21,15 +21,140 @@ An in-process, health-aware active architectural shield and local SQLite recover
 
 `sqlite-recovery-envelope` sits directly on an ingress or handoff boundary. It transparently intercepts application work, watches one or more downstream dependencies, decides whether work should pass through, buffer locally, or pause, and preserves accepted work in an embedded SQLite reservoir when immediate delivery is unsafe.
 
-Unlike heavy brokers that require external infrastructure, or in-memory retry loops that fall apart during sustained outages, this library acts as a lightweight, pluggable **active architectural shield** with a zero-dependency storage core.
+Imagine your application relies on a shaky third-party API or an internal microservice that goes down from time to time. When that downstream service crashes while you are still receiving webhooks or processing user API requests, you usually end up choosing between two bad options:
 
-## Current Status
+* hold work in memory with a retry loop and lose it on process restart or crash
+* bring in heavier infrastructure such as SQS, RabbitMQ, or Redis-backed job queues just to get basic durability and replay
 
-The repository is currently at **v0.2.9**, with **Phase 1 complete** and the Phase 2 runtime layer nearing close-out.
+`sqlite-recovery-envelope` is the third option. It is a zero-dependency, local-disk buffer that lives inside your Node.js process and behaves like an intelligent toll booth at your application boundary.
 
-That means the package now has a real Node.js `>= 22.13.0` TypeScript scaffold, a native `node:sqlite` storage baseline, config/bootstrap helpers, startup validation, Phase 1 contract checks, and meaningful Phase 2 routing/health/replay-gating work. Replay, adapter lifecycle, and operator semantics are still under active development rather than release-complete.
+## What It Does
 
-Phase 1 validation commands:
+`sqlite-recovery-envelope` is for applications that need to keep accepting ingress even when a downstream API, queue, workflow, or handler becomes unsafe to call directly.
+
+It gives you:
+
+* a host-local SQLite reservoir with fail-fast WAL startup validation
+* routing decisions for `normal`, `degraded_bypass`, `buffer_only`, `gated_replay`, and `protective_stop`
+* replay safety gates based on heartbeat confirmation, stabilization windows, and bounded retry backoff
+* a low-level runtime for custom orchestration and a small high-level adapter for common embedding cases
+
+## How It Works
+
+1. `inspectIngress`: When a request, job, or webhook hits your boundary, you pass the event details to the library.
+2. Decision engine: The library checks the real-time health of your monitored downstream dependencies.
+3. `normal`: If everything is healthy, work can pass straight through.
+4. `buffer_only`: If a downstream dependency is unsafe, the payload is written to a local SQLite file through Node 22's native `node:sqlite` engine so your application can safely return `202 Accepted` while the event remains durable on disk.
+5. `gated_replay`: When the downstream path recovers, the library does not immediately dump the entire backlog and create a stampede. It waits for healthy confirmation heartbeats, enforces stabilization windows when configured, and drains stored work in controlled batches.
+6. `protective_stop`: If local safety thresholds are breached, the library signals that your application should stop accepting work and return `503 Service Unavailable` to protect the host machine and the recovery path.
+
+## Why It Is Different
+
+* **Zero infrastructure overhead:** No separate broker, queue service, or sidecar is required. The reservoir stays on host-local disk in SQLite `WAL` mode, and startup fails fast if the configured filesystem cannot actually support WAL safely.
+* **Separated timestamps:** Internal replay and retention bookkeeping run on a monotonic clock, so wall-clock drift or manual system time changes do not corrupt recovery sequencing.
+* **Built for modern Node:** The package requires Node.js `>= 22.13.0` and relies on the built-in `node:sqlite` engine, so installation avoids native addon compilation steps.
+* **Broker-style recovery behavior without broker-style weight:** You get local durability, bounded replay, and operational safety gates in a lightweight embedded library instead of a separate distributed system.
+
+## Install
+
+```bash
+npm install sqlite-recovery-envelope
+```
+
+*Requires Node.js `>= 22.13.0` for built-in, native SQLite engine support.*
+
+## Quick Start
+
+If you want a wrapper around your delivery hook, start with `DeliveryRecoveryAdapter`:
+
+```ts
+import { DeliveryRecoveryAdapter } from "sqlite-recovery-envelope";
+
+const shield = new DeliveryRecoveryAdapter(
+  {
+    async deliver(event) {
+      await fetch("https://internal-fragile-api/v1/work-items", {
+        method: "POST",
+        body: JSON.stringify(event.payload),
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+    async onBuffered(event, decision, rowId) {
+      console.warn(`Buffered ${event.id} as row ${rowId}: ${decision.reason}`);
+    },
+  },
+  {
+    monitoredServices: ["primary-api", "analytics-sink"],
+    reservoir: {
+      databasePath: "./.recovery-reservoir/storage.sqlite",
+      rollingBufferWindowMs: "4h",
+      fullOutageMaxWindowMs: "6h",
+    },
+  },
+);
+
+shield.observeHeartbeat("primary-api");
+shield.observeHeartbeat("analytics-sink");
+
+await shield.ingest({
+  id: "evt_10024A",
+  timestamp: BigInt(Date.now()),
+  payload: { userId: "usr_99X", action: "checkout_completed" },
+});
+
+await shield.pumpReplay();
+```
+
+If you want direct control over delivery, acknowledgements, and replay loops, use the runtime:
+
+```ts
+import { createEnvelopeRuntime } from "sqlite-recovery-envelope";
+
+const runtime = createEnvelopeRuntime({
+  monitoredServices: ["payment-gateway"],
+  reservoir: { databasePath: "./.recovery-reservoir/storage.sqlite" },
+});
+
+const { rowId, decision } = runtime.inspectIngress({
+  id: "evt_10024B",
+  timestamp: BigInt(Date.now()),
+  payload: { amount: 500, currency: "USD" },
+});
+
+if (decision.action === "accept" && decision.routingMode === "normal") {
+  await sendToPaymentGateway();
+  runtime.acknowledgeDelivery([rowId]);
+} else if (decision.action === "buffer_only") {
+  // Delivery is unsafe right now; the item is already persisted locally.
+}
+```
+
+## Deployment Model
+
+`sqlite-recovery-envelope` is meant to be embedded directly inside the process that owns the ingress boundary.
+
+That means:
+
+* your API worker, webhook receiver, job runner, or queue consumer loads this package directly
+* the same process decides whether to pass through, buffer locally, replay later, or pause
+* the SQLite reservoir lives on the same host's local filesystem as that process
+
+Recommended deployment looks like:
+
+* config from inline parameters, `recovery.config.json`, or `SQLITE_RECOVERY_ENVELOPE_CONFIG`
+* a host-local SQLite path such as `./.recovery-reservoir/storage.sqlite` during development
+* a server-local writable path owned by the service account in production
+* process supervision through your normal runtime such as `systemd`, PM2, Docker, or another service manager
+
+Avoid treating this package as:
+
+* a separate central recovery service that other applications call over the network
+* a required standalone daemon
+* a substitute for validating local-disk requirements around SQLite durability and locking
+
+## Validation
+
+Library validation commands:
 
 ```bash
 npm run check
@@ -45,157 +170,35 @@ npm run test:phase2:smoke10m
 
 That smoke contract simulates ten minutes of runtime behavior in a few seconds and walks through healthy ingress, outage buffering, replay confirmation, retry backoff, and clean recovery drain.
 
+Replay hardening suite:
+
+```bash
+npm run test:phase3
+```
+
 Run `npm run test:phase1` and `npm run test:phase2` sequentially, not in parallel. Both suites rebuild into the shared `./.build` output directory, so parallel execution can produce transient build/output contention.
 
 ## Core Features
 
 * **Generic Monitor Core:** Tracks arbitrary named dependencies instead of hard-coding a single topology.
 * **Zero-Dependency Storage Core:** Uses native Node.js `node:sqlite` with no external database service.
+* **WAL-Backed Concurrency Posture:** Boots the reservoir with SQLite `journal_mode=WAL` and `synchronous=NORMAL` so live ingress reads and replay bookkeeping can coexist without rollback-journal lock contention.
 * **Policy-Driven Routing:** Flips between pass-through, degraded handling, buffering, and protective pause based on real-time health signals with explicit routing assessments and reason codes.
 * **Downstream Safety Gating:** Keeps live flow gated when required so backlog recovery does not stampede a freshly recovered downstream.
 * **Fail-Fast Safety:** Prevents manual replay control and adapter-managed replay from colliding on the same runtime.
 * **Automatic Housekeeping:** Prunes old buffered rows in bounded batches to keep disk usage constrained during longer outages.
 * **Separated Internal Timing:** Uses a monotonic-backed internal runtime/storage clock while preserving event timestamps separately for payload timing.
-* **Operator Replay Reset:** Lets callers return replay state to idle explicitly when a queued drain should be canceled or restarted later.
+* **Operator Replay Reset & Restart:** Lets callers return replay state to idle explicitly and gives the adapter-owned surface an explicit restart path after terminal replay failure.
 * **Replay Health Confirmation Gate:** Holds queued replay in `waiting_confirmation` until monitored services satisfy the configured healthy-heartbeat threshold.
-
-## Install
-
-```bash
-npm install sqlite-recovery-envelope
-
-```
-
-*Requires Node.js `>= 22.13.0` for built-in, native SQLite engine support.*
 
 ## Integration Model
 
-This package is intended to expose:
+This package exposes:
 
-* a **generic runtime core** for topology-agnostic monitoring and recovery
-* optional **high-level adapters** for HTTP ingress, queue consumers, pipelines, or specialized "keep watch" integrations
+* a generic runtime core for topology-agnostic monitoring and recovery
+* a small high-level adapter for callers who want a delivery-hook wrapper
 
-The generic runtime is the reusable foundation. Adapters should be thin wrappers around it.
-
-## Deployment Model
-
-`sqlite-recovery-envelope` is meant to be deployed as an **embedded library inside the server process that owns the ingress boundary**.
-
-That means:
-
-* your API worker, webhook receiver, job runner, or queue consumer loads this package directly
-* the same process decides whether to pass through, buffer locally, replay later, or pause
-* the SQLite reservoir lives on the same host's local filesystem as that process
-
-This repo is **generic in topology**, not generic in deployment shape.
-
-So it should stay:
-
-* **topology-agnostic:** callers choose the monitored service names, payload shape, and delivery hook
-* **deployment-simple:** no separate broker, no standalone control plane, and no remote database requirement just to use the core envelope
-
-Recommended server-style deployment looks like:
-
-* config from inline parameters, `recovery.config.json`, or `SQLITE_RECOVERY_ENVELOPE_CONFIG`
-* a host-local SQLite path such as `./.recovery-reservoir/storage.sqlite` during development
-* a server-local writable path owned by the service account in production
-* process supervision through your normal application runtime such as `systemd`, PM2, Docker, or another service manager
-
-Avoid treating this package as:
-
-* a separate central recovery service that other applications call over the network
-* a required standalone daemon
-* a substitute for validated local-disk requirements around SQLite durability and locking
-
-## Quick Start (Pluggable Adapter Shape)
-
-For most applications, a high-level adapter should wrap your delivery hook on top of the generic runtime.
-
-In the current Phase 1 surface, live ingest is handled by the adapter directly, while replay pumping is still an explicit caller action through `.pumpReplay()`.
-
-```ts
-import { DeliveryRecoveryAdapter } from "sqlite-recovery-envelope";
-
-const shield = new DeliveryRecoveryAdapter(
-  {
-    async deliver(item) {
-      await fetch("https://internal-fragile-api/v1/work-items", {
-        method: "POST",
-        body: JSON.stringify(item.payload),
-        headers: { "Content-Type": "application/json" }
-      });
-    },
-    async onBuffered(item, decision, rowId) {
-      console.warn(
-        `Dependency unavailable. Item ${item.id} buffered as row ${rowId} (${decision.routingMode}).`,
-      );
-    }
-  },
-  {
-    monitoredServices: ["primary-api", "analytics-sink"],
-    reservoir: {
-      databasePath: "./.recovery-reservoir/storage.sqlite",
-      rollingBufferWindowMs: "4h",
-      fullOutageMaxWindowMs: "6h"
-    }
-  }
-);
-
-shield.observeHeartbeat("primary-api");
-shield.observeHeartbeat("analytics-sink");
-
-await shield.ingest({
-  id: "evt_10024A",
-  timestamp: BigInt(Date.now()),
-  payload: { userId: "usr_99X", action: "checkout_completed" }
-});
-
-// Replay is explicit in the current Phase 1 adapter surface
-await shield.pumpReplay();
-
-```
-
-## Low-Level Orchestration (Generic Runtime)
-
-If you want direct control over routing, persistence acknowledgements, and replay loops, use the runtime directly:
-
-```ts
-import { createEnvelopeRuntime } from "sqlite-recovery-envelope";
-
-const runtime = createEnvelopeRuntime({
-  monitoredServices: ["payment-gateway"],
-  reservoir: { databasePath: "./.recovery-reservoir/storage.sqlite" }
-});
-
-const { rowId, decision } = runtime.inspectIngress({
-  id: "evt_10024B",
-  timestamp: BigInt(Date.now()),
-  payload: { amount: 500, currency: "USD" }
-});
-
-if (decision.action === "accept" && decision.routingMode === "normal") {
-  await sendToPaymentGateway();
-  await runtime.acknowledgeDelivery([rowId]);
-} else if (decision.action === "buffer_only") {
-  // Delivery is unsafe right now; the item is already persisted locally
-}
-
-```
-
-## Genericity Boundary
-
-This repo is based on `C:\dev\causal-order-monitor`, but the goal here is different.
-
-`@causal-order/monitor` is a concrete monitor for a specific pipeline topology.
-
-`sqlite-recovery-envelope` should keep the same recovery discipline while generalizing:
-
-* dependency names
-* work-item shape
-* routing vocabulary
-* adapter model
-
-The reusable core should be topology-agnostic. Domain-specific "keep watch" packages should sit on top.
+You choose the monitored service names, payload shape, and delivery hook. The package does not assume a specific queue, API topology, or domain workflow.
 
 ## State Machine & Posture Mapping
 
@@ -209,7 +212,7 @@ The envelope continuously balances system load and ingress contracts by pivoting
 | **`gated_replay`** | Delivery path recovered and backlog is draining. | Live flow can remain clamped while replay finishes. | `202 Accepted` |
 | **`protective_stop`** | SQLite reservoir limits are breached or local storage pressure is unsafe. | Admission refused to shield the host or dependency. | `503 Service Unavailable` |
 
-Current Phase 2 progress:
+Current runtime behavior:
 
 * health transitions now drive `online`, `degraded`, and `offline` dependency states
 * runtime routing decisions now expose reason codes, affected services, and aggregate health summaries
@@ -225,6 +228,12 @@ Current Phase 2 progress:
 * stale replay claims reclaimed during housekeeping now resynchronize the in-memory replay session instead of leaving controller state stranded after interruption-style recovery
 * a deterministic 10-minute operational smoke contract now exercises the main Phase 2 lifecycle end to end without requiring a real-time wait
 * deterministic wall-clock contracts now validate `4h`, `6h`, and replay-backoff boundary behavior through injected `now()` control rather than real waiting
+* active replay clamping now stays in force while replay-owned rows are still draining, so fresh ingress is buffered instead of slipping through direct delivery during the last claimed replay batch
+* replay can now require a minimum continuous healthy stabilization window before backlog drain begins, helping avoid replay starts during flapping recovery
+* replay retry backoff can now escalate across repeated failures with a bounded exponential policy instead of a fixed delay only
+* replay can now stop at a terminal retry ceiling and hold ingress behind an explicit operator-visible replay-failed gate instead of retrying forever
+* adapter-owned replay now acknowledges rows incrementally, so a mid-batch replay failure only re-queues the unfinished remainder instead of duplicating already-delivered rows on retry
+* adapter-owned replay now has explicit restart control after terminal replay failure instead of leaving the adapter surface stranded behind its own ownership lock
 
 ## Retention & Storage Realities
 
@@ -238,6 +247,8 @@ The current storage layer now also separates:
 
 * event time carried on `event.timestamp`
 * internal monitor-ingest/runtime time used for retention and replay bookkeeping
+
+For the current runtime line, the reservoir also initializes SQLite in `WAL` mode during startup. That is the intended default for the Phase 2 and early Phase 3 concurrency model, where live ingress can continue appending while replay control is simultaneously claiming and updating rows inside the same local database.
 
 ## Safety Invariants
 
@@ -275,6 +286,16 @@ Current replay-start behavior:
 * releasing part of an active replay batch now shrinks `activeRowIds` in place, while releasing the full active claim re-queues backlog and re-applies replay readiness gates before draining can resume
 * stale `replaying` rows reclaimed by housekeeping now move the runtime back into a coherent queued or confirmation-gated replay posture, and fully expired interrupted claims are cleared back to `idle`
 * `npm run test:phase2:smoke10m` now provides a short deterministic end-to-end confidence pass over the main replay lifecycle
+* `claimReplayBatch()` now requires replay to be explicitly queued first, and active replay keeps live ingress clamped until the replay-owned batch is fully cleared
+* `replay.recoveryStabilizationMs` can now enforce a minimum continuously healthy window before queued replay is allowed to start or resume
+* replay snapshots now expose `retryCount`, and `replay.retryBackoffMultiplier` plus `replay.maxRetryBackoffMs` can shape bounded exponential retry timing
+* `replay.maxReplayAttempts` can now force a terminal replay-failed posture that requires explicit manual re-queue before draining resumes
+
+Current adapter replay helpers:
+
+* `pumpReplay()`
+* `resetReplay()`
+* `restartReplay()`
 
 A complete generic configuration shape looks like this:
 
@@ -290,12 +311,18 @@ A complete generic configuration shape looks like this:
   },
   "replay": {
     "healthConfirmationHeartbeats": 3,
+    "recoveryStabilizationMs": "10s",
     "pauseLiveFlowDuringReplay": true,
-    "retryBackoffMs": "5s"
+    "retryBackoffMs": "5s",
+    "retryBackoffMultiplier": 2,
+    "maxRetryBackoffMs": "1m",
+    "maxReplayAttempts": 5
   }
 }
 
 ```
+
+`replay.maxReplayAttempts` is optional. Set it to `null` if you want replay retries to continue without a terminal failure cutoff.
 
 Example: boot from a file
 

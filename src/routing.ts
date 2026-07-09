@@ -16,12 +16,17 @@ export function assessRouting(
   const health = healthTracker.getSummary();
   const replayState = replay.getState();
 
-  if (replay.isGateClosed() && reservoir.totalPendingRows > 0) {
+  if (
+    replay.isGateClosed() &&
+    (reservoir.totalPendingRows > 0 || reservoir.totalReplayingRows > 0)
+  ) {
     const reasonCode =
       replayState === "waiting_confirmation"
         ? "replay_waiting_confirmation"
         : replayState === "retry_wait"
           ? "replay_retry_backoff"
+          : replayState === "failed"
+            ? "replay_terminal_failure"
           : "replay_gate_closed";
     return {
       routingMode: "gated_replay",
@@ -147,6 +152,8 @@ export function createIngressDecision(
           ? "Replay is queued and waiting for healthy confirmation before backlog drains."
           : reasonCode === "replay_retry_backoff"
             ? "Replay is paused in retry backoff after a failed drain attempt."
+            : reasonCode === "replay_terminal_failure"
+              ? "Replay is blocked after reaching its retry limit and now requires explicit operator intervention."
             : "Replay gating is active while buffered backlog drains safely.";
       return {
         action: "buffer_only",

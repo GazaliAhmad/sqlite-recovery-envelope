@@ -25,6 +25,7 @@ export class ReplayController {
     state: "idle",
     lastError: null,
     retryAt: null,
+    retryCount: 0,
     activeRowIds: [],
   };
 
@@ -48,7 +49,13 @@ export class ReplayController {
 
   queue(owner: ReplayOrchestrationOwner): ReplaySessionSnapshot {
     this.assertOwnership(owner);
-    this.#state = { ...this.#state, state: "queued" };
+    this.#state = {
+      ...this.#state,
+      state: "queued",
+      lastError: this.#state.state === "failed" ? null : this.#state.lastError,
+      retryAt: null,
+      retryCount: this.#state.state === "failed" ? 0 : this.#state.retryCount,
+    };
     return this.getSnapshot();
   }
 
@@ -78,6 +85,7 @@ export class ReplayController {
       state: "active",
       lastError: null,
       retryAt: null,
+      retryCount: this.#state.retryCount,
       activeRowIds: [...rowIds],
     };
     return this.getSnapshot();
@@ -101,6 +109,7 @@ export class ReplayController {
       state: "completed",
       lastError: null,
       retryAt: null,
+      retryCount: 0,
       activeRowIds: [],
     };
     return this.getSnapshot();
@@ -111,6 +120,7 @@ export class ReplayController {
       state: retryAt === null ? "failed" : "retry_wait",
       lastError: error,
       retryAt,
+      retryCount: this.#state.retryCount + 1,
       activeRowIds: [],
     };
     return this.getSnapshot();
@@ -121,6 +131,7 @@ export class ReplayController {
       state: "idle",
       lastError: null,
       retryAt: null,
+      retryCount: 0,
       activeRowIds: [],
     };
     return this.getSnapshot();
@@ -135,7 +146,8 @@ export class ReplayController {
       this.#state.state === "queued" ||
       this.#state.state === "waiting_confirmation" ||
       this.#state.state === "active" ||
-      this.#state.state === "retry_wait"
+      this.#state.state === "retry_wait" ||
+      this.#state.state === "failed"
     );
   }
 
@@ -156,6 +168,10 @@ export class ReplayController {
 
   getActiveRowIds(): number[] {
     return [...this.#state.activeRowIds];
+  }
+
+  getRetryCount(): number {
+    return this.#state.retryCount;
   }
 
   isRetryReady(now: bigint): boolean {
