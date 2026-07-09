@@ -28,6 +28,10 @@ try {
   });
 
   reservoir = new SQLiteReservoir(config, () => now);
+  assert.deepEqual(reservoir.getStorageSettings(), {
+    journalMode: "wal",
+    synchronous: "NORMAL",
+  });
 
   now = 1_500n;
   const rowOne = reservoir.appendIngressEvent(

@@ -50,6 +50,7 @@ export type {
   InspectedEnvelopeSnapshot,
   ReplayEntry,
   ReplayOrchestrationOwner,
+  ReservoirStorageSettings,
   ReplaySessionSnapshot,
   ReservoirStats,
 } from "./types.js";

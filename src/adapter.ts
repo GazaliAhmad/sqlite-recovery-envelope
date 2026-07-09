@@ -5,6 +5,10 @@ import type {
   IngressEvent,
 } from "./types.js";
 
+function formatReplayError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export class DeliveryRecoveryAdapter<TPayload = unknown> {
   readonly #runtime: EnvelopeRuntime;
   readonly #options: DeliveryAdapterOptions<TPayload>;
@@ -38,17 +42,36 @@ export class DeliveryRecoveryAdapter<TPayload = unknown> {
   async pumpReplay(limit = 100): Promise<number> {
     this.#runtime.queueReplay("adapter");
     const batch = this.#runtime.claimReplayBatch(limit, "adapter");
-
-    for (const entry of batch) {
-      await this.#options.deliver(entry.event as IngressEvent<TPayload>, {
-        rowId: entry.rowId,
-        decision: this.#runtime.getIngressDecision(),
-        source: "replay",
-      });
+    if (batch.length === 0) {
+      return 0;
     }
 
-    this.#runtime.acknowledgeReplayBatch(batch.map((entry) => entry.rowId));
-    return batch.length;
+    let delivered = 0;
+    try {
+      for (const entry of batch) {
+        await this.#options.deliver(entry.event as IngressEvent<TPayload>, {
+          rowId: entry.rowId,
+          decision: this.#runtime.getIngressDecision(),
+          source: "replay",
+        });
+        this.#runtime.acknowledgeReplayBatch([entry.rowId]);
+        delivered += 1;
+      }
+
+      return delivered;
+    } catch (error) {
+      this.#runtime.failReplay(formatReplayError(error));
+      throw error;
+    }
+  }
+
+  resetReplay() {
+    return this.#runtime.resetReplay("adapter");
+  }
+
+  restartReplay() {
+    this.#runtime.resetReplay("adapter");
+    return this.#runtime.queueReplay("adapter");
   }
 
   getSnapshot() {
@@ -57,6 +80,10 @@ export class DeliveryRecoveryAdapter<TPayload = unknown> {
 
   getInspectedSnapshot() {
     return this.#runtime.getInspectedSnapshot();
+  }
+
+  getReservoirStorageSettings() {
+    return this.#runtime.getReservoirStorageSettings();
   }
 
   close(): void {

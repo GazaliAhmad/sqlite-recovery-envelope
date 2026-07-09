@@ -8,7 +8,7 @@ Current baseline:
 * [x] Native SQLite bootstrap is anchored on `node:sqlite`
 * [x] Package engine requirement is Node.js `>= 22.13.0`
 * [x] Phase 1 foundation work is complete for storage, config/bootstrap, and baseline validation
-* [ ] Later runtime semantics, replay hardening, and operator polish are not phase-complete yet
+* [ ] High-level adapter ergonomics and fuller operator visibility are not phase-complete yet
 
 ---
 
@@ -28,7 +28,7 @@ Establish the embedded persistence foundation using native Node.js storage, inde
 
 Develop the core logical state machine so the envelope can pivot routing posture based on arbitrary dependency telemetry.
 
-Phase 2 is in final close-out. The health/routing layer, replay readiness gates, reclaim semantics, and deterministic validation coverage are now largely in place, with only final completion bookkeeping remaining before Phase 3.
+Phase 2 is complete. The health/routing layer, replay readiness gates, reclaim semantics, and deterministic validation coverage are now in place.
 
 * [x] **Abstract Health Telemetry Trackers:** Heartbeat-driven health transitions and explicit manual service-state overrides now exist for arbitrary dependency names, with healthy-heartbeat confirmation tracking now part of the core runtime behavior.
 * [x] **Dynamic Ingress Evaluator:** `inspectIngress()` now returns richer routing assessments and reason codes, including threshold-driven protective-stop posture and replay-gating semantics.
@@ -49,12 +49,12 @@ Phase 2 is in final close-out. The health/routing layer, replay readiness gates,
 
 Build the automated recovery engine designed to pump local backlog safely without destabilizing newly recovered downstream dependencies.
 
-Phase 3 is still future work. Current replay code is only enough to support Phase 1 scaffolding and should not be treated as operationally complete.
+Phase 3 is complete. The replay engine now has strict live-flow clamping, explicit replay queueing, healthy-stabilization gates, bounded exponential retry backoff, terminal replay failure semantics, stale-claim recovery, and adapter-owned replay restart coverage.
 
-* [ ] **Live-Flow Recovery Clamping:** Implement a strict boundary gate that locks live streaming pass-through during active replay cycles, ensuring chronological safety during a recovery pump.
-* [ ] **Policy-Driven Pre-Replay Gates:** Enforce a heartbeat confirmation door that holds the recovery replay until a target service sustains a configurable number of continuous healthy signals.
-* [ ] **Stale-Claim Garbage Collection:** Harden the reclaim routine for rows stuck in `replaying` after worker interruption or crash.
-* [ ] **Exponential Backoff Replay Loops:** Turn retry-backoff placeholders into a validated replay retry loop for unstable recoveries.
+* [x] **Live-Flow Recovery Clamping:** Active replay keeps ingress clamped even when the current drain batch has already been claimed out of pending storage, preventing fresh live flow from bypassing backlog drain during the final active replay window.
+* [x] **Policy-Driven Pre-Replay Gates:** Replay start requires an explicit queue step, heartbeat confirmation gates recovery start, and `replay.recoveryStabilizationMs` can require a continuously healthy stabilization window before replay begins.
+* [x] **Stale-Claim Garbage Collection:** Reclaim/reset semantics re-synchronize controller state after interruption-style storage recovery and preserve coherent replay posture after reclaimed rows move back to pending storage.
+* [x] **Exponential Backoff Replay Loops:** Replay retry backoff is a validated bounded exponential policy with observable retry counts, terminal retry ceilings, and explicit operator restart semantics for adapter-owned replay control.
 
 ---
 

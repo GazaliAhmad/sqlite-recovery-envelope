@@ -54,8 +54,12 @@ export interface ResolvedEnvelopeConfig {
   };
   replay: {
     healthConfirmationHeartbeats: number;
+    recoveryStabilizationMs: number;
     pauseLiveFlowDuringReplay: boolean;
     retryBackoffMs: number;
+    retryBackoffMultiplier: number;
+    maxRetryBackoffMs: number;
+    maxReplayAttempts: number | null;
   };
   health: Record<string, EnvelopeServiceHealthConfig>;
 }
@@ -100,8 +104,12 @@ export function createDefaultEnvelopeConfig(): ResolvedEnvelopeConfig {
     },
     replay: {
       healthConfirmationHeartbeats: 3,
+      recoveryStabilizationMs: 0,
       pauseLiveFlowDuringReplay: true,
       retryBackoffMs: 5_000,
+      retryBackoffMultiplier: 2,
+      maxRetryBackoffMs: 60_000,
+      maxReplayAttempts: null,
     },
     health: {},
   };
@@ -166,6 +174,20 @@ export function resolveEnvelopeConfig(config: EnvelopeConfig): ResolvedEnvelopeC
     config.replay?.retryBackoffMs,
     defaults.replay.retryBackoffMs,
   );
+  const retryBackoffMultiplier =
+    config.replay?.retryBackoffMultiplier ??
+    defaults.replay.retryBackoffMultiplier;
+  const maxRetryBackoffMs = parseDuration(
+    config.replay?.maxRetryBackoffMs,
+    defaults.replay.maxRetryBackoffMs,
+  );
+  const maxReplayAttempts =
+    config.replay?.maxReplayAttempts ??
+    defaults.replay.maxReplayAttempts;
+  const recoveryStabilizationMs = parseDuration(
+    config.replay?.recoveryStabilizationMs,
+    defaults.replay.recoveryStabilizationMs,
+  );
 
   assertPositiveDuration(rollingBufferWindowMs, "reservoir.rollingBufferWindowMs");
   assertPositiveDuration(fullOutageMaxWindowMs, "reservoir.fullOutageMaxWindowMs");
@@ -181,7 +203,22 @@ export function resolveEnvelopeConfig(config: EnvelopeConfig): ResolvedEnvelopeC
     healthConfirmationHeartbeats,
     "replay.healthConfirmationHeartbeats",
   );
+  if (recoveryStabilizationMs < 0) {
+    throw new Error("replay.recoveryStabilizationMs must be greater than or equal to 0.");
+  }
   assertPositiveDuration(retryBackoffMs, "replay.retryBackoffMs");
+  if (!Number.isFinite(retryBackoffMultiplier) || retryBackoffMultiplier < 1) {
+    throw new Error("replay.retryBackoffMultiplier must be greater than or equal to 1.");
+  }
+  assertPositiveDuration(maxRetryBackoffMs, "replay.maxRetryBackoffMs");
+  if (maxRetryBackoffMs < retryBackoffMs) {
+    throw new Error(
+      "replay.maxRetryBackoffMs must be greater than or equal to replay.retryBackoffMs.",
+    );
+  }
+  if (maxReplayAttempts !== null) {
+    assertPositiveInteger(maxReplayAttempts, "replay.maxReplayAttempts");
+  }
 
   if (fullOutageMaxWindowMs < rollingBufferWindowMs) {
     throw new Error(
@@ -201,10 +238,14 @@ export function resolveEnvelopeConfig(config: EnvelopeConfig): ResolvedEnvelopeC
     },
     replay: {
       healthConfirmationHeartbeats,
+      recoveryStabilizationMs,
       pauseLiveFlowDuringReplay:
         config.replay?.pauseLiveFlowDuringReplay ??
         defaults.replay.pauseLiveFlowDuringReplay,
       retryBackoffMs,
+      retryBackoffMultiplier,
+      maxRetryBackoffMs,
+      maxReplayAttempts,
     },
     health,
   };
