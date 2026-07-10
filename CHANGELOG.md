@@ -1,3 +1,28 @@
+## v0.4.4
+
+- added GitHub Actions CI and release-publish workflows modeled on the monitor package, including a release-triggered npm provenance publish flow for OIDC setup
+- added package-level `ci`, `pack:check`, `publish:dry-run`, and `release:check` scripts plus `prepublishOnly` enforcement so local and CI release validation use the same checks
+
+## v0.4.3
+
+- hardened adapter lifecycle semantics with an idempotent `close()` and typed `AdapterClosedError` guards so post-shutdown adapter usage now fails fast instead of touching a closed runtime
+
+## v0.4.2
+
+- threaded the structured boundary `ingest()` result into adapter `onBuffered()` and `onPaused()` hooks so callback code can use `statusCode`, `handle`, and top-level routing/reason metadata without re-deriving them from older positional arguments
+
+## v0.4.1
+
+- flattened adapter-facing routing and reason metadata onto `ingest()` results with top-level `routingMode`, `reasonCode`, `deliveryMode`, and `reason` fields so HTTP or worker boundary code no longer needs to reach into `result.decision` for common response mapping
+
+## v0.4.0
+
+- turned the high-level adapter into a clearer boundary-facing ingress surface by returning structured `ingest()` results with explicit `delivered`, `buffered`, and `paused` outcomes
+- added top-level adapter result `statusCode` and ingress `handle` fields, and documented `handle` as the preferred adapter-facing accepted-work reference instead of encouraging direct raw storage row-id usage
+- made adapter-side protective-stop ingress refuse work without persisting a reservoir row, so paused outcomes now match the documented `503` admission-refusal boundary more closely
+- added optional adapter `onPaused()` handling plus a dedicated Phase 4 boundary contract covering delivered, buffered, and refused ingress behavior
+- added concrete README integration patterns for HTTP handlers, webhook receivers, and worker-style consumers plus a dedicated `npm run test:phase4` entrypoint for boundary-surface validation
+
 ## v0.3.4
 
 - made adapter-managed replay acknowledge rows one at a time so a mid-batch failure no longer causes already-delivered replay rows to be re-queued and duplicated on retry

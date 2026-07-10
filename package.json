@@ -1,6 +1,6 @@
 {
   "name": "sqlite-recovery-envelope",
-  "version": "0.3.4",
+  "version": "0.4.4",
   "description": "Health-aware in-process recovery envelope with native node:sqlite buffering for fragile downstream systems.",
   "author": "Gazali Ahmad",
   "license": "MIT",
@@ -14,6 +14,9 @@
     "url": "https://github.com/GazaliAhmad/sqlite-recovery-envelope/issues"
   },
   "homepage": "https://github.com/GazaliAhmad/sqlite-recovery-envelope#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./.build/index.js",
   "module": "./.build/index.js",
   "types": "./.build/index.d.ts",
@@ -72,6 +75,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc -p tsconfig.json --noEmit",
+    "ci": "npm run check && npm run test:phase1 && npm run test:phase2 && npm run test:phase3 && npm run test:phase4 && npm run pack:check",
+    "pack:check": "npm pack --dry-run --cache ./.local/npm-cache",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run ci",
+    "publish:dry-run": "npm publish --dry-run --access public --cache ./.local/npm-cache",
+    "release:check": "npm run ci && npm run publish:dry-run",
     "test:phase1:config": "npm run build && node scripts/phase1-config-contract.mjs",
     "test:phase1:reservoir": "npm run build && node scripts/phase1-reservoir-contract.mjs",
     "test:phase1": "npm run test:phase1:config && npm run test:phase1:reservoir",
@@ -86,7 +95,9 @@
     "test:phase3:retry": "npm run build && node scripts/phase3-retry-loop-contract.mjs",
     "test:phase3:terminal": "npm run build && node scripts/phase3-terminal-failure-contract.mjs",
     "test:phase3:adapter": "npm run build && node scripts/phase3-adapter-orchestration-contract.mjs",
-    "test:phase3": "npm run test:phase3:clamping && npm run test:phase3:stability && npm run test:phase3:retry && npm run test:phase3:terminal && npm run test:phase3:adapter"
+    "test:phase3": "npm run test:phase3:clamping && npm run test:phase3:stability && npm run test:phase3:retry && npm run test:phase3:terminal && npm run test:phase3:adapter",
+    "test:phase4:boundary": "npm run build && node scripts/phase4-boundary-adapter-contract.mjs",
+    "test:phase4": "npm run test:phase4:boundary"
   },
   "keywords": [
     "sqlite",

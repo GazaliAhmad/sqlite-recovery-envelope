@@ -8,7 +8,8 @@ Current baseline:
 * [x] Native SQLite bootstrap is anchored on `node:sqlite`
 * [x] Package engine requirement is Node.js `>= 22.13.0`
 * [x] Phase 1 foundation work is complete for storage, config/bootstrap, and baseline validation
-* [ ] High-level adapter ergonomics and fuller operator visibility are not phase-complete yet
+* [x] Phase 4 adapter ergonomics are now in place for boundary-facing integration
+* [ ] Fuller operator visibility is not phase-complete yet
 
 ---
 
@@ -62,12 +63,12 @@ Phase 3 is complete. The replay engine now has strict live-flow clamping, explic
 
 Wrap the lower-level runtime in user-friendly adapters that can plug into multiple integration points.
 
-Phase 4 is not started in a release-quality sense. The current adapter surface is still a developer scaffold, and this phase is where the package becomes comfortable to drop behind a real API, webhook, job, or queue boundary.
+Phase 4 is complete. The adapter surface now provides structured boundary-facing ingress results, top-level HTTP/status and routing metadata, preferred accepted-work handles, typed replay ownership boundaries, lifecycle safety after shutdown, and concrete integration guidance for API, webhook, and worker-style boundaries.
 
-* [ ] **Boundary-Friendly Adapter Contract:** Stabilize the generic adapter contract so applications can wrap the core runtime cleanly behind HTTP handlers, webhook consumers, background workers, and queue processors without leaking topology-specific assumptions into the package.
-* [ ] **HTTP/Ingress Ergonomics:** Provide a clear boundary-integration story for `accept`, `buffer_only`, and `pause` outcomes so outer applications can translate envelope decisions into API-facing behavior without each consumer reinventing the same wrapper shape.
-* [ ] **Production-Ready Generic Adapter:** Turn the current adapter scaffold into a more complete wrapper with safe replay orchestration, healthier lifecycle semantics, and release-quality integration guidance.
-* [ ] **Rigid Control-Layer Segregation:** Preserve and validate typed `ReplayOwnershipError` boundaries so adapter-managed replay and manual runtime replay remain clearly separated as the public integration surface matures.
+* [x] **Boundary-Friendly Adapter Contract:** `DeliveryAdapterOptions` now acts as a stable single adapter contract, with structured boundary results threaded back into adapter hooks so callers can integrate without leaking transport-specific assumptions into the package.
+* [x] **HTTP/Ingress Ergonomics:** `ingest()` now returns explicit `delivered`, `buffered`, and `paused` outcomes with top-level `statusCode`, `handle`, routing metadata, and human-readable reason fields so outer boundaries can map directly to HTTP or worker responses.
+* [x] **Production-Ready Generic Adapter:** The adapter now has safer replay orchestration, explicit paused handling, post-close lifecycle guards, a dedicated Phase 4 validation entrypoint, and concrete integration guidance for HTTP handlers, webhook receivers, and worker/queue consumers.
+* [x] **Rigid Control-Layer Segregation:** Typed `ReplayOwnershipError` boundaries remain enforced between adapter-owned replay and manual runtime replay, and the public adapter surface now preserves that separation while maturing around it.
 
 ---
 

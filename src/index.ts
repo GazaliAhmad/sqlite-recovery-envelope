@@ -25,8 +25,11 @@ export {
   createMonotonicNow,
 } from "./runtime.js";
 export { ReservoirStartupError, SQLiteReservoir } from "./storage.js";
-export { DeliveryRecoveryAdapter } from "./adapter.js";
+export { AdapterClosedError, DeliveryRecoveryAdapter } from "./adapter.js";
 export type {
+  BoundaryIngressHandle,
+  BoundaryIngressOutcome,
+  BoundaryIngressResult,
   DeliveryAdapterOptions,
   DeliveryContext,
   EnvelopeConfig,
