@@ -79,8 +79,13 @@ const shield = new DeliveryRecoveryAdapter(
         headers: { "Content-Type": "application/json" },
       });
     },
-    async onBuffered(event, decision, rowId) {
-      console.warn(`Buffered ${event.id} as row ${rowId}: ${decision.reason}`);
+    async onBuffered(event, decision, rowId, result) {
+      console.warn(
+        `Buffered ${event.id} as ${result.reasonCode} with handle row ${rowId}: ${result.reason}`,
+      );
+    },
+    async onPaused(event, decision, result) {
+      console.error(`Refused ${event.id}: ${result.reason}`);
     },
   },
   {
@@ -96,14 +101,99 @@ const shield = new DeliveryRecoveryAdapter(
 shield.observeHeartbeat("primary-api");
 shield.observeHeartbeat("analytics-sink");
 
-await shield.ingest({
+const result = await shield.ingest({
   id: "evt_10024A",
   timestamp: BigInt(Date.now()),
   payload: { userId: "usr_99X", action: "checkout_completed" },
 });
 
+if (result.outcome === "paused") {
+  // translate directly to a 503 boundary response
+}
+
+const httpStatus = result.statusCode;
+const ingressHandle = result.handle;
+
 await shield.pumpReplay();
 ```
+
+## Boundary Integration Patterns
+
+The high-level adapter is meant to let outer boundary code translate envelope posture without rebuilding the same decision shell in every controller or worker.
+
+For adapter-facing code, treat `result.handle` as the public accepted-work reference. `result.rowId` still exists for compatibility, but new boundary code should avoid depending on the raw storage field directly. The adapter hooks also receive the structured boundary result, so callback code can use `result.reasonCode`, `result.statusCode`, and `result.handle` without re-deriving them from lower-level arguments.
+
+HTTP/API handler shape:
+
+```ts
+const result = await shield.ingest({
+  id: requestId,
+  timestamp: BigInt(Date.now()),
+  payload: req.body,
+});
+
+if (result.outcome === "delivered") {
+  return res.status(result.statusCode).json({
+    accepted: true,
+    delivery: "live",
+    handle: result.handle,
+  });
+}
+
+if (result.outcome === "buffered") {
+  return res.status(result.statusCode).json({
+    accepted: true,
+    delivery: "buffered",
+    handle: result.handle,
+  });
+}
+
+return res.status(result.statusCode).json({
+  accepted: false,
+  delivery: "paused",
+  reason: result.reason,
+  reasonCode: result.reasonCode,
+});
+```
+
+Webhook receiver shape:
+
+```ts
+const result = await shield.ingest({
+  id: webhookEvent.id,
+  timestamp: BigInt(Date.now()),
+  payload: webhookEvent,
+});
+
+if (result.outcome === "paused") {
+  return new Response("temporarily unavailable", { status: result.statusCode });
+}
+
+return new Response("accepted", { status: result.statusCode });
+```
+
+Worker or queue-consumer shape:
+
+```ts
+const result = await shield.ingest({
+  id: job.id,
+  timestamp: BigInt(Date.now()),
+  payload: job.payload,
+});
+
+if (result.outcome === "paused") {
+  throw new Error(`Envelope paused ingress: ${result.reasonCode}`);
+}
+
+if (result.outcome === "buffered") {
+  logger.info({ handle: result.handle }, "job buffered for replay");
+}
+```
+
+Lifecycle note:
+
+* `close()` is idempotent on `DeliveryRecoveryAdapter`
+* adapter methods throw `AdapterClosedError` after close so shutdown bugs fail fast instead of touching a closed runtime
 
 If you want direct control over delivery, acknowledgements, and replay loops, use the runtime:
 
@@ -176,6 +266,12 @@ Replay hardening suite:
 npm run test:phase3
 ```
 
+Phase 4 boundary adapter suite:
+
+```bash
+npm run test:phase4
+```
+
 Run `npm run test:phase1` and `npm run test:phase2` sequentially, not in parallel. Both suites rebuild into the shared `./.build` output directory, so parallel execution can produce transient build/output contention.
 
 ## Core Features
@@ -190,6 +286,7 @@ Run `npm run test:phase1` and `npm run test:phase2` sequentially, not in paralle
 * **Separated Internal Timing:** Uses a monotonic-backed internal runtime/storage clock while preserving event timestamps separately for payload timing.
 * **Operator Replay Reset & Restart:** Lets callers return replay state to idle explicitly and gives the adapter-owned surface an explicit restart path after terminal replay failure.
 * **Replay Health Confirmation Gate:** Holds queued replay in `waiting_confirmation` until monitored services satisfy the configured healthy-heartbeat threshold.
+* **Boundary Outcome Contract:** The high-level adapter now returns explicit `delivered`, `buffered`, and `paused` ingress outcomes, plus top-level `statusCode`, routing/reason metadata, and ingress-handle fields, so outer HTTP or worker layers can translate envelope posture without digging through lower-level internals.
 
 ## Integration Model
 

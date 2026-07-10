@@ -164,6 +164,37 @@ export interface DeliveryContext {
   source: "live" | "replay";
 }
 
+export type BoundaryIngressOutcome = "delivered" | "buffered" | "paused";
+
+export interface BoundaryIngressHandle {
+  rowId: number;
+}
+
+export interface BoundaryIngressResult {
+  outcome: BoundaryIngressOutcome;
+  statusCode: 202 | 503;
+  accepted: boolean;
+  persisted: boolean;
+  delivered: boolean;
+  routingMode: EnvelopeRoutingMode;
+  reasonCode: EnvelopeRoutingReasonCode;
+  deliveryMode: EnvelopeDeliveryMode;
+  reason: string;
+  /**
+   * Public adapter-facing ingress handle for accepted work.
+   */
+  handle: BoundaryIngressHandle | null;
+  /**
+   * Backward-compatible raw storage row id. Prefer `handle` in adapter-facing code.
+   */
+  rowId: number | null;
+  /**
+   * Full low-level ingress decision. Adapter-facing boundary code can usually rely on the
+   * flattened top-level fields instead.
+   */
+  decision: EnvelopeIngressDecision;
+}
+
 export interface DeliveryAdapterOptions<TPayload = unknown> {
   deliver(
     event: IngressEvent<TPayload>,
@@ -173,6 +204,12 @@ export interface DeliveryAdapterOptions<TPayload = unknown> {
     event: IngressEvent<TPayload>,
     decision: EnvelopeIngressDecision,
     rowId: number,
+    result: BoundaryIngressResult,
+  ): Promise<void>;
+  onPaused?(
+    event: IngressEvent<TPayload>,
+    decision: EnvelopeIngressDecision,
+    result: BoundaryIngressResult,
   ): Promise<void>;
 }
 
