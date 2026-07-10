@@ -32,6 +32,7 @@ coverage/
 *.lcov
 
 # Generated runtime artifacts
+tmp/
 artifacts/
 artefacts/
 logs/
