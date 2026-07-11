@@ -32,6 +32,21 @@ export class DeliveryRecoveryAdapter<TPayload = unknown> {
     return this.#runtime.observeHeartbeat(service, at);
   }
 
+  overrideServiceState(
+    service: string,
+    nextState: "online" | "degraded" | "offline",
+    reason: string | null = null,
+    at?: bigint,
+  ) {
+    this.#assertOpen();
+    return this.#runtime.overrideServiceState(service, nextState, reason, at);
+  }
+
+  clearServiceStateOverride(service: string, at?: bigint) {
+    this.#assertOpen();
+    return this.#runtime.clearServiceStateOverride(service, at);
+  }
+
   async ingest(event: IngressEvent<TPayload>): Promise<BoundaryIngressResult> {
     this.#assertOpen();
     const decision = this.#runtime.getIngressDecision();

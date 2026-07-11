@@ -70,10 +70,16 @@ export class EnvelopeRuntime {
   }
 
   getRoutingAssessment(): EnvelopeRoutingAssessment {
+    return this.#createRoutingAssessment(this.#reservoir.getStats());
+  }
+
+  #createRoutingAssessment(
+    reservoir: ReturnType<SQLiteReservoir["getStats"]>,
+  ): EnvelopeRoutingAssessment {
     return assessRouting(
       this.#health,
       this.#replay,
-      this.#reservoir.getStats(),
+      reservoir,
       this.#config.reservoir.protectiveStopPendingRowLimit,
     );
   }
@@ -202,19 +208,24 @@ export class EnvelopeRuntime {
   }
 
   getSnapshot(): EnvelopeSnapshot {
-    const routingAssessment = this.getRoutingAssessment();
+    const reservoir = this.#reservoir.getStats();
+    const routingAssessment = this.#createRoutingAssessment(reservoir);
     return {
       routingMode: routingAssessment.routingMode,
       ingressDecision: createIngressDecision(routingAssessment),
       routingAssessment,
       services: this.#health.getSnapshot(),
       replay: this.#replay.getSnapshot(),
-      reservoir: this.#reservoir.getStats(),
+      reservoir,
+      reservoirLimits: {
+        protectiveStopPendingRowLimit:
+          this.#config.reservoir.protectiveStopPendingRowLimit,
+      },
     };
   }
 
   getInspectedSnapshot() {
-    return inspectEnvelopeSnapshot(this.getSnapshot());
+    return inspectEnvelopeSnapshot(this.getSnapshot(), this.#now());
   }
 
   getReservoirStorageSettings(): ReservoirStorageSettings {

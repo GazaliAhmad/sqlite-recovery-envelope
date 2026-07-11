@@ -26,6 +26,13 @@ export {
 } from "./runtime.js";
 export { ReservoirStartupError, SQLiteReservoir } from "./storage.js";
 export { AdapterClosedError, DeliveryRecoveryAdapter } from "./adapter.js";
+export { KeepWatchAdapter } from "./keep-watch.js";
+export type {
+  KeepWatchConfig,
+  KeepWatchObservation,
+  KeepWatchState,
+  KeepWatchStatus,
+} from "./keep-watch.js";
 export type {
   BoundaryIngressHandle,
   BoundaryIngressOutcome,
@@ -45,6 +52,13 @@ export type {
   EnvelopeRoutingReasonCode,
   EnvelopeRoutingMode,
   EnvelopeHealthSummary,
+  EnvelopeOperatorBacklogSnapshot,
+  EnvelopeOperatorIngressSnapshot,
+  EnvelopeOperatorRecommendedAction,
+  EnvelopeOperatorReplaySnapshot,
+  EnvelopeOperatorServiceSnapshot,
+  EnvelopeOperatorStatus,
+  EnvelopeOperatorStoragePressureSnapshot,
   EnvelopeServiceCounts,
   EnvelopeServiceHealthConfig,
   EnvelopeServiceSnapshot,
