@@ -145,9 +145,75 @@ export interface EnvelopeSnapshot {
   services: EnvelopeServiceSnapshot[];
   replay: ReplaySessionSnapshot;
   reservoir: ReservoirStats;
+  reservoirLimits?: {
+    protectiveStopPendingRowLimit: number | null;
+  };
+}
+
+export type EnvelopeOperatorStatus =
+  | "healthy"
+  | "degraded"
+  | "recovering"
+  | "critical";
+
+export type EnvelopeOperatorRecommendedAction =
+  | "none"
+  | "investigate_services"
+  | "monitor_buffer_capacity"
+  | "monitor_recovery"
+  | "restart_replay"
+  | "relieve_storage_pressure";
+
+export interface EnvelopeOperatorIngressSnapshot {
+  acceptsIngress: boolean;
+  routingMode: EnvelopeRoutingMode;
+  deliveryMode: EnvelopeDeliveryMode;
+  reasonCode: EnvelopeRoutingReasonCode;
+  statusCode: 202 | 503;
+}
+
+export interface EnvelopeOperatorServiceSnapshot {
+  counts: EnvelopeServiceCounts;
+  affected: string[];
+}
+
+export interface EnvelopeOperatorBacklogSnapshot {
+  pending: number;
+  replaying: number;
+  deadLetter: number;
+  oldestPendingAgeMs: number | null;
+}
+
+export interface EnvelopeOperatorReplaySnapshot {
+  state: EnvelopeReplaySessionState;
+  retryCount: number;
+  retryAtMs: number | null;
+  lastError: string | null;
+  liveFlowGated: boolean;
+}
+
+export interface EnvelopeOperatorStoragePressureSnapshot {
+  pendingRows: number;
+  pendingRowLimit: number | null;
+  remainingPendingRows: number | null;
+  utilizationRatio: number | null;
+  atOrAboveLimit: boolean;
+  protectiveStopActive: boolean;
 }
 
 export interface InspectedEnvelopeSnapshot {
+  schemaVersion: 1;
+  observedAtMs: number;
+  status: EnvelopeOperatorStatus;
+  recommendedAction: EnvelopeOperatorRecommendedAction;
+  ingress: EnvelopeOperatorIngressSnapshot;
+  services: EnvelopeOperatorServiceSnapshot;
+  backlog: EnvelopeOperatorBacklogSnapshot;
+  replay: EnvelopeOperatorReplaySnapshot;
+  storagePressure: EnvelopeOperatorStoragePressureSnapshot;
+  /**
+   * Backward-compatible flattened fields. Prefer the structured operator fields above.
+   */
   operationalState: EnvelopeRoutingMode;
   acceptsIngress: boolean;
   liveFlowGated: boolean;

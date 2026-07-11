@@ -1,6 +1,6 @@
 {
   "name": "sqlite-recovery-envelope",
-  "version": "0.4.4",
+  "version": "0.5.7",
   "description": "Health-aware in-process recovery envelope with native node:sqlite buffering for fragile downstream systems.",
   "author": "Gazali Ahmad",
   "license": "MIT",
@@ -41,6 +41,10 @@
       "types": "./.build/inspect.d.ts",
       "import": "./.build/inspect.js"
     },
+    "./keep-watch": {
+      "types": "./.build/keep-watch.d.ts",
+      "import": "./.build/keep-watch.js"
+    },
     "./replay": {
       "types": "./.build/replay.d.ts",
       "import": "./.build/replay.js"
@@ -75,7 +79,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc -p tsconfig.json --noEmit",
-    "ci": "npm run check && npm run test:phase1 && npm run test:phase2 && npm run test:phase3 && npm run test:phase4 && npm run pack:check",
+    "ci": "npm run check && npm run test:phase1 && npm run test:phase2 && npm run test:phase3 && npm run test:phase4 && npm run test:phase5 && npm run pack:check",
     "pack:check": "npm pack --dry-run --cache ./.local/npm-cache",
     "prepack": "npm run build",
     "prepublishOnly": "npm run ci",
@@ -97,7 +101,12 @@
     "test:phase3:adapter": "npm run build && node scripts/phase3-adapter-orchestration-contract.mjs",
     "test:phase3": "npm run test:phase3:clamping && npm run test:phase3:stability && npm run test:phase3:retry && npm run test:phase3:terminal && npm run test:phase3:adapter",
     "test:phase4:boundary": "npm run build && node scripts/phase4-boundary-adapter-contract.mjs",
-    "test:phase4": "npm run test:phase4:boundary"
+    "test:phase4": "npm run test:phase4:boundary",
+    "test:phase5:operator": "npm run build && node scripts/phase5-operator-snapshot-contract.mjs",
+    "test:phase5:benchmark": "npm run build && node scripts/phase5-operator-snapshot-benchmark.mjs",
+    "test:phase5:subpaths": "npm run build && node scripts/phase5-packed-subpaths-contract.mjs",
+    "test:phase5:keep-watch": "npm run build && node scripts/phase5-keep-watch-adapter-contract.mjs",
+    "test:phase5": "npm run test:phase5:operator && npm run test:phase5:benchmark && npm run test:phase5:subpaths && npm run test:phase5:keep-watch"
   },
   "keywords": [
     "sqlite",

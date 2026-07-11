@@ -219,6 +219,111 @@ if (decision.action === "accept" && decision.routingMode === "normal") {
 }
 ```
 
+## Operator Snapshot
+
+The v0.5.7 release exposes a versioned, JSON-safe operator snapshot through the runtime or the decoupled inspection subpath:
+
+```ts
+import { createEnvelopeRuntime } from "sqlite-recovery-envelope/runtime";
+
+const runtime = createEnvelopeRuntime({
+  monitoredServices: ["payment-gateway"],
+  reservoir: { databasePath: "./.recovery-reservoir/storage.sqlite" },
+});
+
+const snapshot = runtime.getInspectedSnapshot();
+
+logger.info({
+  schemaVersion: snapshot.schemaVersion,
+  status: snapshot.status,
+  recommendedAction: snapshot.recommendedAction,
+  backlog: snapshot.backlog,
+  replay: snapshot.replay,
+  storagePressure: snapshot.storagePressure,
+});
+```
+
+`schemaVersion` is currently the literal `1`. The structured `ingress`, `services`, `backlog`, and `replay` fields are the preferred operator contract; the earlier flattened inspection fields remain available for compatibility.
+
+Operator status and action semantics are deterministic:
+
+| Envelope condition | Operator status | Recommended action | Boundary meaning |
+| --- | --- | --- | --- |
+| Normal delivery | `healthy` | `none` | Ingress is accepted with `202`. |
+| Degraded bypass | `degraded` | `investigate_services` | Ingress is accepted through the reduced delivery path. |
+| Buffer only | `degraded` | `monitor_buffer_capacity` | Downstream failure is contained; ingress remains accepted and persisted with `202`. |
+| Gated replay or retry wait | `recovering` | `monitor_recovery` | Backlog recovery is controlling live-flow posture. |
+| Terminal replay failure | `critical` | `restart_replay` | An operator must explicitly restart replay after addressing the delivery failure. |
+| Protective stop | `critical` | `relieve_storage_pressure` | Ingress is refused with `503` and is not persisted until pressure is relieved. |
+
+Backlog age is derived from the runtime's injected monotonic clock. When no pending row exists, `backlog.oldestPendingAgeMs` is `null`; it never falls back to `0` or the current time. A value of `0` therefore means a real pending row has a non-positive computed age, not an empty reservoir.
+
+`storagePressure` exposes the configured `pendingRowLimit`, current `pendingRows`, remaining capacity, and exact `utilizationRatio` without inventing an opinionated warning threshold. When no protective-stop limit is configured, the limit, remaining capacity, and utilization fields are `null`. `atOrAboveLimit` reports the numeric boundary, while `protectiveStopActive` reports the actual routing posture; operator tooling should use both rather than inferring admission behavior from a percentage alone.
+
+## Public Subpaths
+
+The package exposes stable ESM entry points so consumers can import only the layer they need:
+
+| Subpath | Public responsibility |
+| --- | --- |
+| `sqlite-recovery-envelope` | Complete supported root surface. |
+| `sqlite-recovery-envelope/adapter` | Boundary-facing delivery adapter. |
+| `sqlite-recovery-envelope/config` | Configuration defaults, parsing, and resolution. |
+| `sqlite-recovery-envelope/health` | Dependency health tracking. |
+| `sqlite-recovery-envelope/inspect` | Versioned operator snapshot synthesis and types. |
+| `sqlite-recovery-envelope/keep-watch` | Reference target-watch adapter built on the generic boundary and operator contracts. |
+| `sqlite-recovery-envelope/replay` | Replay controller and ownership errors. |
+| `sqlite-recovery-envelope/routing` | Routing assessment and ingress decisions. |
+| `sqlite-recovery-envelope/runtime` | Low-level envelope runtime and factories. |
+| `sqlite-recovery-envelope/storage` | Native SQLite reservoir primitives. |
+| `sqlite-recovery-envelope/types` | TypeScript-only public contracts; the runtime module is intentionally empty. |
+| `sqlite-recovery-envelope/package.json` | Published package metadata. |
+
+`npm run test:phase5:subpaths` packs the actual npm tarball, installs it offline into a clean ESM consumer, imports every runtime entry point, reads the exported package manifest, and compiles TypeScript against every declaration subpath. This prevents repository-local source or build state from hiding a broken published export.
+
+## Reference Keep Watch Adapter
+
+`KeepWatchAdapter` is a deliberately small reference integration showing how a domain-specific target monitor can translate its vocabulary onto the generic envelope without adding target topology to the core runtime:
+
+```ts
+import { KeepWatchAdapter } from "sqlite-recovery-envelope/keep-watch";
+
+const watch = new KeepWatchAdapter(
+  {
+    async deliver(event, context) {
+      await deliverMonitorEvent(event.payload, context.source);
+    },
+  },
+  {
+    targets: ["payment-gateway", "analytics-sink"],
+    reservoir: {
+      databasePath: "./.recovery-reservoir/keep-watch.sqlite",
+      protectiveStopPendingRowLimit: 50_000,
+    },
+  },
+);
+
+watch.observe({
+  target: "payment-gateway",
+  state: "degraded",
+  reason: "elevated latency",
+});
+
+const status = watch.getStatus();
+// status.state is "ok", "watch", or "alert".
+// status.operator retains the complete versioned operator snapshot.
+```
+
+Healthy observations clear any manual override and record a fresh heartbeat. Degraded or offline observations become explicit service-state overrides with the supplied reason. Ingress, replay, reset/restart, reservoir settings, and idempotent shutdown continue to use `DeliveryRecoveryAdapter` semantics. The simplified status is derived as follows:
+
+| Operator status | Keep Watch state |
+| --- | --- |
+| `healthy` | `ok` |
+| `degraded` or `recovering` | `watch` |
+| `critical` | `alert` |
+
+The adapter is a reference composition, not a new topology embedded in the storage, routing, health, replay, or inspection layers.
+
 ## Deployment Model
 
 `sqlite-recovery-envelope` is meant to be embedded directly inside the process that owns the ingress boundary.
@@ -270,6 +375,26 @@ Phase 4 boundary adapter suite:
 
 ```bash
 npm run test:phase4
+```
+
+Phase 5 operator snapshot suite:
+
+```bash
+npm run test:phase5
+```
+
+The populated-reservoir snapshot benchmark can also be run directly:
+
+```bash
+npm run test:phase5:benchmark
+```
+
+It loads 25,000 rows across pending, replaying, delivered, and dead-letter states, warms the real runtime inspection path, and reports median, p95, and maximum snapshot latency over 100 reads. Results are environment-specific evidence for regression comparison, not a universal latency guarantee; the benchmark deliberately has no flaky wall-clock pass threshold.
+
+Packed-subpath consumer contract:
+
+```bash
+npm run test:phase5:subpaths
 ```
 
 Run `npm run test:phase1` and `npm run test:phase2` sequentially, not in parallel. Both suites rebuild into the shared `./.build` output directory, so parallel execution can produce transient build/output contention.

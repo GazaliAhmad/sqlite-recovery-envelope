@@ -1,3 +1,38 @@
+## v0.5.7
+
+- added the published `./keep-watch` reference adapter, translating domain target observations into generic health signals and reducing the stable operator contract to `ok`, `watch`, or `alert` without introducing target topology into the core runtime
+- exposed adapter-level manual state override and clear operations needed by specialized compositions, and added a lifecycle contract covering healthy delivery, degradation, outage buffering, protective-stop refusal, recovery replay, unknown targets, and shutdown safety
+
+## v0.5.6
+
+- hardened every documented package subpath with an offline packed-tarball consumer contract that installs the actual npm artifact into a clean ESM project, verifies all runtime entry points and exported package metadata, and compiles TypeScript against every declaration surface
+
+## v0.5.5
+
+- completed Phase 5 snapshot query-safety validation with a deterministic 25,000-row populated-reservoir benchmark that measures the real operator snapshot path and reports median, p95, and maximum latency without imposing an environment-sensitive timing threshold
+
+## v0.5.4
+
+- completed structured backlog, replay, and storage-pressure visibility with configured pending-row limits, remaining capacity, exact utilization ratios, numeric boundary state, and actual protective-stop posture while preserving `null` when no storage limit is configured
+
+## v0.5.3
+
+- added `npm run test:phase5` to the full CI path with contract and documentation coverage for healthy, degraded, buffered, recovering, retry-wait, terminal replay failure, and protective-stop semantics
+
+## v0.5.2
+
+- reduced runtime operator snapshots to one reservoir-statistics read and moved state aggregation onto a covering `(replay_state, monitor_ingest_at_ms)` index with query-plan contract coverage
+
+## v0.5.1
+
+- made empty-reservoir backlog age remain explicitly `null`, preserved real `0n` timestamps, and clamped ahead-of-runtime-clock age calculations without implying phantom pending work
+
+## v0.5.0
+
+- introduced the versioned Phase 5 operator snapshot contract with deterministic status/action synthesis, structured ingress/service/backlog/replay views, JSON-safe millisecond timestamps, and backward-compatible flattened inspection fields
+- exported the new operator status, recommended-action, ingress, service, backlog, and replay snapshot types through the root and `./inspect` public surfaces
+- defined `monitor_buffer_capacity` as contained `202` buffering and `relieve_storage_pressure` as non-persisted `503` protective stop so external operator tooling can distinguish degraded service from blocked ingress
+
 ## v0.4.4
 
 - added GitHub Actions CI and release-publish workflows modeled on the monitor package, including a release-triggered npm provenance publish flow for OIDC setup
@@ -138,4 +173,4 @@
 
 - scaffolded the initial npm package metadata for `sqlite-recovery-envelope`
 - established a minimal TypeScript build surface
-- documented the package as a domain-agnostic, zero-dependency ingress recovery proxy while the runtime API is being designed
+- documented the package as a domain-agnostic, zero-dependency ingress recovery proxy during the initial runtime API design pass

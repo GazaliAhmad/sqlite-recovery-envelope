@@ -273,14 +273,22 @@ export class SQLiteReservoir {
   getStats(): ReservoirStats {
     const summary = this.#db
       .prepare(`
+        WITH state_summary AS (
+          SELECT
+            replay_state,
+            COUNT(*) AS row_count,
+            MIN(monitor_ingest_at_ms) AS oldest_ingest
+          FROM ingress_events INDEXED BY idx_ingress_events_replay_state_ingest
+          GROUP BY replay_state
+        )
         SELECT
-          COUNT(*) AS total_rows,
-          SUM(CASE WHEN replay_state = 'pending' THEN 1 ELSE 0 END) AS pending_rows,
-          SUM(CASE WHEN replay_state = 'delivered' THEN 1 ELSE 0 END) AS delivered_rows,
-          SUM(CASE WHEN replay_state = 'replaying' THEN 1 ELSE 0 END) AS replaying_rows,
-          SUM(CASE WHEN replay_state = 'dead_letter' THEN 1 ELSE 0 END) AS dead_letter_rows,
-          MIN(CASE WHEN replay_state = 'pending' THEN monitor_ingest_at_ms END) AS oldest_pending
-        FROM ingress_events
+          COALESCE(SUM(row_count), 0) AS total_rows,
+          COALESCE(MAX(CASE WHEN replay_state = 'pending' THEN row_count END), 0) AS pending_rows,
+          COALESCE(MAX(CASE WHEN replay_state = 'delivered' THEN row_count END), 0) AS delivered_rows,
+          COALESCE(MAX(CASE WHEN replay_state = 'replaying' THEN row_count END), 0) AS replaying_rows,
+          COALESCE(MAX(CASE WHEN replay_state = 'dead_letter' THEN row_count END), 0) AS dead_letter_rows,
+          MIN(CASE WHEN replay_state = 'pending' THEN oldest_ingest END) AS oldest_pending
+        FROM state_summary
       `)
       .get() as {
         total_rows: number;
@@ -336,6 +344,9 @@ export class SQLiteReservoir {
 
       CREATE INDEX IF NOT EXISTS idx_ingress_events_replay_state_row
       ON ingress_events (replay_state, row_id);
+
+      CREATE INDEX IF NOT EXISTS idx_ingress_events_replay_state_ingest
+      ON ingress_events (replay_state, monitor_ingest_at_ms);
 
       CREATE INDEX IF NOT EXISTS idx_ingress_events_timestamp
       ON ingress_events (event_timestamp_ms);
