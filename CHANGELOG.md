@@ -1,3 +1,7 @@
+## v0.6.0
+
+- expanded GitHub Actions CI coverage to run the full validation suite on both Node.js 22 and Node.js 24, preserving the minimum supported runtime check while validating the active development runtime line
+
 ## v0.5.7
 
 - added the published `./keep-watch` reference adapter, translating domain target observations into generic health signals and reducing the stable operator contract to `ok`, `watch`, or `alert` without introducing target topology into the core runtime
